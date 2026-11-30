@@ -55,7 +55,7 @@
   }
 </script>
 
-<section data-help="measurements" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(260px,100%),1fr));gap:12px">
+<section data-help="measurements" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(300px,100%),1fr));gap:12px">
   {#each groups as group (group.title)}
     <div class="card" style="padding:8px 10px 10px;display:flex;flex-direction:column;gap:2px">
       <div class="mrow" style="min-height:30px;border-bottom:1px solid #20262e;border-radius:0">
@@ -66,7 +66,7 @@
       </div>
       {#each group.rows as row (row.label)}
         <div class="mrow" data-help={ROW_HELP[row.field]}>
-          <span style="white-space:nowrap">{row.label}</span>
+          <span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title={row.label}>{row.label}</span>
           <span class="mono" style="text-align:right;color:{cellColor(row.ch1, 0)}">{row.ch1}</span>
           <span class="mono" style="text-align:right;color:{cellColor(row.ch2, 1)}">{row.ch2}</span>
           {#if hasNumber(row)}

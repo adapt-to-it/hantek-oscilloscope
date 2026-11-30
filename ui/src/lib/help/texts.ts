@@ -1,5 +1,6 @@
 // Spiegazioni dei controlli: compaiono al passaggio del puntatore quando la modalità Spiegazioni è attiva (tasto i).
 import { getLocale, type Locale } from '../i18n/i18n.svelte'
+import { HELP_DE } from './texts.de'
 import { HELP_EN } from './texts.en'
 import { HELP_ES } from './texts.es'
 import { HELP_FR } from './texts.fr'
@@ -340,7 +341,7 @@ export const HELP: Record<HelpId, HelpText> = {
   },
 }
 
-const HELP_BY_LOCALE: Record<Locale, Record<HelpId, HelpText>> = { it: HELP, en: HELP_EN, fr: HELP_FR, es: HELP_ES }
+const HELP_BY_LOCALE: Record<Locale, Record<HelpId, HelpText>> = { it: HELP, en: HELP_EN, fr: HELP_FR, es: HELP_ES, de: HELP_DE }
 
 /** Spiegazione nella lingua corrente; in italiano se la traduzione manca. Undefined per un id sconosciuto. */
 export function helpText(id: HelpId): HelpText | undefined {

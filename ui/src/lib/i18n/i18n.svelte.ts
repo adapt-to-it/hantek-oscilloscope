@@ -1,7 +1,7 @@
 // Lingua dell'interfaccia: stato reattivo, scelta iniziale, persistenza e traduttori per area.
 // L'italiano è la lingua di riferimento: ogni area dichiara le chiavi in italiano e le altre lingue le coprono tutte.
 
-export const LOCALES = ['it', 'en', 'fr', 'es'] as const
+export const LOCALES = ['it', 'en', 'fr', 'es', 'de'] as const
 export type Locale = (typeof LOCALES)[number]
 
 /** Nome di ogni lingua nella lingua stessa, per il selettore. */
@@ -10,6 +10,7 @@ export const LOCALE_NAMES: Record<Locale, string> = {
   en: 'English',
   fr: 'Français',
   es: 'Español',
+  de: 'Deutsch',
 }
 
 const STORAGE_KEY = 'h6022.locale'
