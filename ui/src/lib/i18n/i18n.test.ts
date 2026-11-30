@@ -6,6 +6,7 @@ const tr = translator({
   en: { ciao: 'Hello {nome}' },
   fr: { ciao: 'Bonjour {nome}' },
   es: { ciao: 'Hola {nome}' },
+  de: { ciao: 'Hallo {nome}' },
 })
 
 describe('i18n', () => {

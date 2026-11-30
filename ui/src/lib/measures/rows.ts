@@ -74,7 +74,7 @@ function groupSpecs(): { title: string; rows: RowSpec[] }[] {
         { label: tr('rowAmplitude'), field: 'vamp', read: (m) => volts(m.vamp) },
         { label: tr('rowRise'), field: 'riseTime', read: (m) => time(m.riseTime) },
         { label: tr('rowFall'), field: 'fallTime', read: (m) => time(m.fallTime) },
-        { label: 'Overshoot', field: 'overshootPct', read: (m) => percent(m.overshootPct) },
+        { label: tr('rowOvershoot'), field: 'overshootPct', read: (m) => percent(m.overshootPct) },
       ],
     },
     {
@@ -82,7 +82,7 @@ function groupSpecs(): { title: string; rows: RowSpec[] }[] {
       rows: [
         { label: tr('rowFrequency'), field: 'frequency', read: (m) => hz(m.frequency) },
         { label: tr('rowPeriod'), field: 'period', read: (m) => time(m.period) },
-        { label: 'Duty', field: 'dutyPositive', read: (m) => fraction(m.dutyPositive) },
+        { label: tr('rowDuty'), field: 'dutyPositive', read: (m) => fraction(m.dutyPositive) },
         { label: tr('rowWidthPos'), field: 'pulseWidthPositive', read: (m) => time(m.pulseWidthPositive) },
         { label: tr('rowWidthNeg'), field: 'pulseWidthNegative', read: (m) => time(m.pulseWidthNegative) },
         // Fronti non ha un campo unico: il grafico segue i fronti di salita.

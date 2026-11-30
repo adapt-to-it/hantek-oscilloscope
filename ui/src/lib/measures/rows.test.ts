@@ -43,11 +43,11 @@ describe('measureGroups', () => {
     const groups = measureGroups(null, [true, true])
     expect(groups.map((g) => g.title)).toEqual(['Tensione', 'Livelli e fronti', 'Tempo'])
     expect(groups[0].rows.map((r) => r.label)).toEqual(['Vpp', 'Vmax', 'Vmin', 'Vmedia', 'Vrms', 'Vac rms'])
-    expect(groups[1].rows.map((r) => r.label)).toEqual(['Vtop', 'Vbase', 'Ampiezza', 'Salita', 'Discesa', 'Overshoot'])
+    expect(groups[1].rows.map((r) => r.label)).toEqual(['Vtop', 'Vbase', 'Ampiezza', 'Salita', 'Discesa', 'Sovraelong.'])
     expect(groups[2].rows.map((r) => r.label)).toEqual([
       'Frequenza',
       'Periodo',
-      'Duty',
+      'Ciclo utile',
       'Larghezza +',
       'Larghezza −',
       'Fronti',
@@ -64,9 +64,9 @@ describe('measureGroups', () => {
 
   it('mostra duty e overshoot in percento con una cifra decimale', () => {
     const groups = measureGroups(snapshot(channel(), channel({ overshootPct: 0 })), [true, true])
-    expect(find(groups, 'Tempo', 'Duty').ch1).toBe('50.0 %')
-    expect(find(groups, 'Livelli e fronti', 'Overshoot').ch1).toBe('12.3 %')
-    expect(find(groups, 'Livelli e fronti', 'Overshoot').ch2).toBe('0.0 %')
+    expect(find(groups, 'Tempo', 'Ciclo utile').ch1).toBe('50.0 %')
+    expect(find(groups, 'Livelli e fronti', 'Sovraelong.').ch1).toBe('12.3 %')
+    expect(find(groups, 'Livelli e fronti', 'Sovraelong.').ch2).toBe('0.0 %')
   })
 
   it('scrive i fronti come salita / discesa', () => {
