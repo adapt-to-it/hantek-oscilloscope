@@ -18,7 +18,7 @@ rustfft = "6.4"
 tokio = { version = "1.53", features = ["rt-multi-thread", "net", "sync", "time", "macros"] }
 tokio-util = "0.7"
 axum = { version = "0.8", features = ["ws"] }
-rmcp = { version = "3.5", features = ["server", "macros", "schemars", "transport-streamable-http-server"] }
+rmcp = { version = "3.5", features = ["server", "macros", "schemars", "transport-streamable-http-server", "transport-io", "client", "transport-streamable-http-client-reqwest"] }
 schemars = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

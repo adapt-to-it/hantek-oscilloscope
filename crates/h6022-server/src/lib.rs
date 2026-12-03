@@ -16,6 +16,7 @@ pub mod api;
 pub mod api_decode;
 pub mod decode_tools;
 pub mod http;
+pub mod proxy;
 pub mod tools;
 pub mod ws;
 

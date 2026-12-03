@@ -98,6 +98,18 @@ enum Command {
         #[arg(long)]
         sim: bool,
     },
+    /// Proxy MCP su stdio per Claude Code: si collega al server o lo avvia al primo uso.
+    McpProxy {
+        /// Porta del server su 127.0.0.1.
+        #[arg(long, default_value_t = h6022_server::DEFAULT_PORT)]
+        port: u16,
+        /// Se il server non è attivo, avvialo con il simulatore.
+        #[arg(long)]
+        sim: bool,
+        /// Non avviare il server: ci si collega soltanto.
+        #[arg(long)]
+        no_spawn: bool,
+    },
 }
 
 #[derive(Args)]
@@ -155,6 +167,7 @@ fn main() -> Result<()> {
         Command::Eeprom { offset, len } => eeprom(offset, len),
         Command::Measure(args) => run_measure(&args),
         Command::Serve { port, sim } => serve(port, sim),
+        Command::McpProxy { port, sim, no_spawn } => mcp_proxy(port, sim, no_spawn),
     }
 }
 
@@ -382,7 +395,7 @@ fn serve(port: u16, sim: bool) -> Result<()> {
     let addr = server.addr();
     println!("MCP:       http://{addr}/mcp");
     println!("WebSocket: ws://{addr}/ws");
-    println!("Per Claude Code: claude mcp add --transport http h6022 http://{addr}/mcp");
+    println!("Per Claude Code: claude mcp add h6022 -- h6022 mcp-proxy");
     // Con SIGINT o SIGTERM ferma server e streaming: un processo terminato a metà
     // di uno streaming lascia il firmware senza risposta.
     let (tx, rx) = std::sync::mpsc::channel();
@@ -393,6 +406,28 @@ fn serve(port: u16, sim: bool) -> Result<()> {
     server.shutdown();
     engine.shutdown()?;
     Ok(())
+}
+
+/// Proxy MCP su stdio. Stdout è riservato al protocollo: nessuna stampa.
+fn mcp_proxy(port: u16, sim: bool, no_spawn: bool) -> Result<()> {
+    let spawn = if no_spawn {
+        None
+    } else {
+        let mut args = vec!["serve".to_string(), "--port".to_string(), port.to_string()];
+        if sim {
+            args.push("--sim".to_string());
+        }
+        let program = std::env::current_exe().context("percorso dell'eseguibile")?;
+        Some(h6022_server::proxy::SpawnCommand { program: program.to_string_lossy().into_owned(), args })
+    };
+    let config = h6022_server::proxy::ProxyConfig {
+        addr: std::net::SocketAddr::from(([127, 0, 0, 1], port)),
+        spawn,
+    };
+    tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()?
+        .block_on(h6022_server::proxy::serve_stdio(config))
 }
 
 /// Raccoglie `frames` frame dal motore e stampa le misure medie per canale.

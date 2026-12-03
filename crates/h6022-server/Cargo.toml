@@ -19,6 +19,3 @@ schemars.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 anyhow.workspace = true
-
-[dev-dependencies]
-rmcp = { workspace = true, features = ["client", "transport-streamable-http-client-reqwest"] }
