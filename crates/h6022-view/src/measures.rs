@@ -1,7 +1,7 @@
 //! Misure del frame più recente per il pannello del frontend (serde camelCase).
 
 use h6022_core::Frame;
-use h6022_dsp::measure::{Measurements, delay_seconds, measure, phase_degrees};
+use h6022_dsp::measure::{Measurements, delay_from_rising, measure_with_rising, phase_from_rising};
 use serde::Serialize;
 
 /// Specchio serializzabile di `h6022_dsp::measure::Measurements`, con gli stessi campi in camelCase.
@@ -72,14 +72,13 @@ pub struct MeasureSnapshot {
 pub fn snapshot(frame: &Frame, enabled: [bool; 2]) -> MeasureSnapshot {
     let ch1 = if enabled[0] { Some(&frame.ch1) } else { None };
     let ch2 = if enabled[1] { frame.ch2.as_ref() } else { None };
-    let channels = [
-        ch1.map(|w| ChannelMeasures::from(measure(w))),
-        ch2.map(|w| ChannelMeasures::from(measure(w))),
-    ];
-    let (phase_deg, delay_s) = match (ch1, ch2) {
-        (Some(a), Some(b)) => (phase_degrees(a, b), delay_seconds(a, b)),
+    let m1 = ch1.map(measure_with_rising);
+    let m2 = ch2.map(measure_with_rising);
+    let (phase_deg, delay_s) = match (&m1, &m2) {
+        (Some((_, a)), Some((_, b))) => (phase_from_rising(a, b), delay_from_rising(a, b)),
         _ => (None, None),
     };
+    let channels = [m1, m2].map(|m| m.map(|(m, _)| ChannelMeasures::from(m)));
     MeasureSnapshot {
         sequence: frame.sequence,
         channels,

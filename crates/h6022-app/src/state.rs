@@ -4,12 +4,23 @@ use std::sync::atomic::{AtomicU64, AtomicUsize};
 use std::sync::{Arc, Mutex};
 
 use h6022_core::{EngineHandle, TriggerMode};
+use h6022_view::analysis::{SpectrumView, WindowName};
+use h6022_view::measures::MeasureSnapshot;
 use h6022_record::Recorder;
 use h6022_server::ServerHandle;
 use h6022_view::settings::ViewSettings;
 use h6022_view::tools::ToolSettings;
 
+/// Ultimo risultato di misure e spettro con ciò da cui dipende. Finché il frame (`sequence`) e
+/// i parametri restano gli stessi, il frontend riceve la copia senza ricalcolare.
+#[derive(Default)]
+pub struct AnalysisCache {
+    pub measures: Option<([bool; 2], MeasureSnapshot)>,
+    pub spectrum: Option<([bool; 2], WindowName, SpectrumView)>,
+}
+
 pub struct AppState {
+    pub analysis: Mutex<AnalysisCache>,
     pub engine: EngineHandle,
     /// "hardware" o "simulator".
     pub source: &'static str,

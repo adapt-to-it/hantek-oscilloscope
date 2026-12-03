@@ -1,6 +1,9 @@
 //! Spettro con FFT.
 
-use rustfft::{num_complex::Complex, FftPlanner};
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, OnceLock};
+
+use rustfft::{num_complex::Complex, Fft, FftPlanner};
 
 use crate::waveform::Waveform;
 
@@ -47,6 +50,40 @@ fn cosine_sum(a: &[f64], i: usize, n: usize) -> f64 {
         .sum()
 }
 
+/// Numero massimo di voci per cache: le lunghezze possibili sono poche (potenze di 2).
+const CACHE_MAX: usize = 16;
+
+type WindowCache = Mutex<HashMap<(Window, usize), Arc<Vec<f32>>>>;
+type PlanCache = Mutex<(FftPlanner<f32>, HashMap<usize, Arc<dyn Fft<f32>>>)>;
+
+fn window_cache() -> &'static WindowCache {
+    static CACHE: OnceLock<WindowCache> = OnceLock::new();
+    CACHE.get_or_init(Default::default)
+}
+
+fn plan_cache() -> &'static PlanCache {
+    static CACHE: OnceLock<PlanCache> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new((FftPlanner::new(), HashMap::new())))
+}
+
+/// Finestra di lunghezza `n`, calcolata una volta sola: con 2^19 punti il calcolo costa decine di ms.
+fn cached_window(window: Window, n: usize) -> Arc<Vec<f32>> {
+    let mut cache = window_cache().lock().unwrap_or_else(|e| e.into_inner());
+    if cache.len() >= CACHE_MAX && !cache.contains_key(&(window, n)) {
+        cache.clear();
+    }
+    Arc::clone(cache.entry((window, n)).or_insert_with(|| Arc::new(window.coefficients(n))))
+}
+
+fn cached_plan(n: usize) -> Arc<dyn Fft<f32>> {
+    let mut guard = plan_cache().lock().unwrap_or_else(|e| e.into_inner());
+    let (planner, plans) = &mut *guard;
+    if plans.len() >= CACHE_MAX && !plans.contains_key(&n) {
+        plans.clear();
+    }
+    Arc::clone(plans.entry(n).or_insert_with(|| planner.plan_fft_forward(n)))
+}
+
 impl Window {
     pub fn all() -> [Window; 5] {
         [
@@ -87,17 +124,16 @@ pub fn spectrum(wave: &Waveform, window: Window) -> Spectrum {
 
     // Rimozione della media prima della finestra.
     let mean = x.iter().map(|&v| v as f64).sum::<f64>() / n as f64;
-    let w = window.coefficients(n);
+    let w = cached_window(window, n);
     // Guadagno coerente della finestra: media dei coefficienti.
     let coherent_gain = w.iter().map(|&v| v as f64).sum::<f64>() / n as f64;
 
     let mut buf: Vec<Complex<f32>> = x
         .iter()
-        .zip(&w)
+        .zip(w.iter())
         .map(|(&v, &wi)| Complex::new(((v as f64 - mean) as f32) * wi, 0.0))
         .collect();
-    let mut planner = FftPlanner::<f32>::new();
-    planner.plan_fft_forward(n).process(&mut buf);
+    cached_plan(n).process(&mut buf);
 
     // Una sinusoide di picco A in un bin dà |X| = A/2 · n · guadagno coerente.
     // Ampiezza RMS = A/√2, quindi il fattore √2 vale per i bin interni, non per DC e Nyquist.

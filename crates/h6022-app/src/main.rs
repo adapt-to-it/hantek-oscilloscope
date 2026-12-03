@@ -57,6 +57,7 @@ fn main() {
     };
 
     let state = AppState {
+        analysis: Mutex::new(Default::default()),
         engine,
         source: name,
         firmware,
