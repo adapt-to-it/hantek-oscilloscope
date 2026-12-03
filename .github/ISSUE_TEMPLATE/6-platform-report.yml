@@ -6,7 +6,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        Linux is not tested with a real device yet. On Windows only the desktop app is. A report helps even when
+        On Linux the packages (`.deb`, `.rpm`, `.AppImage`) and the ARM64 desktop app are not tested with a real device yet. On Windows only the desktop app is. A report helps even when
         everything works. Open one report for each system you try.
   - type: input
     id: version

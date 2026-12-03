@@ -190,11 +190,20 @@ pub fn set_acquisition(state: State<'_, AppState>, settings: AcquisitionSettings
 }
 
 /// Misure del frame più recente; `None` se non è ancora arrivato un frame.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn measurements(state: State<'_, AppState>) -> Option<MeasureSnapshot> {
     let frame = state.engine.latest_frame()?;
     let view = *state.view.lock().unwrap();
-    Some(snapshot(&frame, [view.channels[0].enabled, view.channels[1].enabled]))
+    let enabled = [view.channels[0].enabled, view.channels[1].enabled];
+    if let Some((on, cached)) = &state.analysis.lock().unwrap().measures
+        && *on == enabled
+        && cached.sequence == frame.sequence
+    {
+        return Some(cached.clone());
+    }
+    let fresh = snapshot(&frame, enabled);
+    state.analysis.lock().unwrap().measures = Some((enabled, fresh.clone()));
+    Some(fresh)
 }
 
 /// Bin massimi dello spettro inviati al frontend.
@@ -202,15 +211,24 @@ pub const SPECTRUM_BINS: usize = 2048;
 /// Punti massimi del grafico XY.
 pub const XY_POINTS: usize = 4096;
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn spectrum(state: State<'_, AppState>, window: WindowName) -> Option<SpectrumView> {
     let frame = state.engine.latest_frame()?;
     let view = *state.view.lock().unwrap();
     let enabled = [view.channels[0].enabled, view.channels[1].enabled];
-    Some(spectrum_view(&frame, enabled, window, SPECTRUM_BINS))
+    if let Some((on, win, cached)) = &state.analysis.lock().unwrap().spectrum
+        && *on == enabled
+        && *win == window
+        && cached.sequence == frame.sequence
+    {
+        return Some(cached.clone());
+    }
+    let fresh = spectrum_view(&frame, enabled, window, SPECTRUM_BINS);
+    state.analysis.lock().unwrap().spectrum = Some((enabled, window, fresh.clone()));
+    Some(fresh)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn xy(state: State<'_, AppState>) -> Option<XyView> {
     let frame = state.engine.latest_frame()?;
     Some(xy_view(&frame, XY_POINTS))
@@ -224,7 +242,7 @@ pub fn initial_mode() -> Option<String> {
 
 /// Decodifica il frame più recente con i parametri dello strumento MCP `decode`.
 /// `None` se non è ancora arrivato un frame; errore se i parametri non sono validi.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn decode(
     state: State<'_, AppState>,
     params: h6022_server::api_decode::DecodeParams,
@@ -265,7 +283,7 @@ pub fn recording_status(state: State<'_, AppState>) -> Option<RecordingView> {
 }
 
 /// Esporta il frame più recente in vcd o sr con i parametri dello strumento MCP `export_logic`.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn export_logic(state: State<'_, AppState>, params: ExportParams) -> Result<ExportView, String> {
     let frame = state.engine.latest_frame().ok_or("nessun frame da esportare")?;
     export_view(&frame, params).map_err(|e| e.message.to_string())
@@ -285,7 +303,7 @@ pub fn set_tools(state: State<'_, AppState>, tools: ToolSettings) -> Result<(), 
 }
 
 /// Classifica un canale (1 o 2) del frame più recente. `None` se non c'è un frame o il canale manca.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn classify(
     state: State<'_, AppState>,
     channel: u8,
@@ -300,7 +318,7 @@ pub fn classify(
 }
 
 /// Salva in `$HOME/h6022-recordings` l'immagine PNG del display (tasto P) e ne restituisce il percorso.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn save_png(png: Vec<u8>) -> Result<String, String> {
     if !png.starts_with(b"\x89PNG\r\n\x1a\n") {
         return Err("i dati ricevuti non sono un PNG".into());
