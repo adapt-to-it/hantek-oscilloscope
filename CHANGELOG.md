@@ -3,7 +3,7 @@
 Changes in each release of Hantek Oscilloscope. The installers are on the
 [Releases](https://github.com/adapt-to-it/hantek-oscilloscope/releases) page.
 
-## Unreleased
+## 0.2.3
 
 ### Fixed
 - The app no longer freezes and uses far less CPU with long records (slow time bases, up to
@@ -17,6 +17,7 @@ Changes in each release of Hantek Oscilloscope. The installers are on the
   searching them again, and the quantization step no longer sorts every sample.
 - Measurements and spectrum are not recomputed while the frame does not change (stopped, or Normal
   trigger with no event).
+  Thanks to @universam1 ([#5](https://github.com/adapt-to-it/hantek-oscilloscope/pull/5)).
 
 ### Documentation
 - README and website: on Linux x64 the desktop app (built from source), the CLI and the MCP server were tested with the device.
