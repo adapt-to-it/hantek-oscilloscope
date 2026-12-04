@@ -166,14 +166,14 @@ impl H6022Mcp {
         let restored = self.restore(previous);
         let frame = outcome?;
         restored?;
-        Ok(Json(frame_view(&frame, points)))
+        offload(move || Ok(frame_view(&frame, points))).await.map(Json)
     }
 
     #[tool(description = "Restituisce l'ultimo frame pubblicato come traccia ridotta.")]
     pub async fn snapshot(&self, params: Parameters<SnapshotParams>) -> Result<Json<FrameView>, ErrorData> {
         let points = points_of(params.0.points)?;
         let frame = self.latest()?;
-        Ok(Json(frame_view(&frame, points)))
+        offload(move || Ok(frame_view(&frame, points))).await.map(Json)
     }
 
     #[tool(description = "Media le misure su più frame consecutivi per ogni canale.")]
@@ -181,36 +181,40 @@ impl H6022Mcp {
         let n = frames_of(params.0.frames)?;
         let timeout = timeout_secs(params.0.timeout_s, 5.0)?;
         let rx = self.state.engine.subscribe();
-        let frames = tokio::task::spawn_blocking(move || collect_frames(&rx, n, timeout))
-            .await
-            .map_err(|e| internal(e.to_string()))?;
-        if frames.len() < n {
-            return Err(internal(format!(
-                "solo {} frame su {} entro {} s",
-                frames.len(),
-                n,
-                timeout.as_secs_f64()
-            )));
-        }
+        // Raccolta e calcolo fuori dai thread di tokio: con record lunghi le misure costano
+        // centinaia di ms per frame.
+        offload(move || {
+            let frames = collect_frames(&rx, n, timeout);
+            if frames.len() < n {
+                return Err(internal(format!(
+                    "solo {} frame su {} entro {} s",
+                    frames.len(),
+                    n,
+                    timeout.as_secs_f64()
+                )));
+            }
 
-        let last = Arc::clone(&frames[frames.len() - 1]);
-        let mut per_channel: Vec<(u8, Vec<Measurements>)> = vec![(1, Vec::new())];
-        if last.ch2.is_some() {
-            per_channel.push((2, Vec::new()));
-        }
-        for frame in &frames {
-            for (number, list) in per_channel.iter_mut() {
-                if let Some(wave) = wave_by_number(frame, *number) {
-                    list.push(measure_wave(wave));
+            let last = Arc::clone(&frames[frames.len() - 1]);
+            let mut per_channel: Vec<(u8, Vec<Measurements>)> = vec![(1, Vec::new())];
+            if last.ch2.is_some() {
+                per_channel.push((2, Vec::new()));
+            }
+            for frame in &frames {
+                for (number, list) in per_channel.iter_mut() {
+                    if let Some(wave) = wave_by_number(frame, *number) {
+                        list.push(measure_wave(wave));
+                    }
                 }
             }
-        }
-        let channels = per_channel.iter().map(|(number, list)| channel_measures(*number, list)).collect();
-        let (phase_deg, delay_s) = match (&last.ch1, &last.ch2) {
-            (a, Some(b)) => (phase_degrees(a, b), delay_seconds(a, b)),
-            _ => (None, None),
-        };
-        Ok(Json(MeasureView { frames: n as u32, channels, phase_deg, delay_s }))
+            let channels = per_channel.iter().map(|(number, list)| channel_measures(*number, list)).collect();
+            let (phase_deg, delay_s) = match (&last.ch1, &last.ch2) {
+                (a, Some(b)) => (phase_degrees(a, b), delay_seconds(a, b)),
+                _ => (None, None),
+            };
+            Ok(MeasureView { frames: n as u32, channels, phase_deg, delay_s })
+        })
+        .await
+        .map(Json)
     }
 
     #[tool(description = "Calcola lo spettro di un canale sull'ultimo frame, con picchi e THD.")]
@@ -220,21 +224,25 @@ impl H6022Mcp {
         let window = params.0.window.unwrap_or(WindowName::FlatTop);
         let peaks_n = peaks_of(params.0.peaks)?;
         let frame = self.latest()?;
-        let wave = wave_of(&frame, ch)?;
-        let sp = spectrum_of(wave, window_of(window));
-        let peaks: Vec<PeakView> = sp
-            .peaks(peaks_n)
-            .into_iter()
-            .map(|pk| PeakView { frequency_hz: pk.frequency, vrms: pk.vrms, dbv: dbv(pk.vrms) })
-            .collect();
-        let thd_pct = peaks.first().and_then(|pk| sp.thd_pct(pk.frequency_hz));
-        Ok(Json(SpectrumView {
-            channel: number,
-            window,
-            bin_hz: sp.bin_hz,
-            peaks,
-            thd_pct,
-        }))
+        offload(move || {
+            let wave = wave_of(&frame, ch)?;
+            let sp = spectrum_of(wave, window_of(window));
+            let peaks: Vec<PeakView> = sp
+                .peaks(peaks_n)
+                .into_iter()
+                .map(|pk| PeakView { frequency_hz: pk.frequency, vrms: pk.vrms, dbv: dbv(pk.vrms) })
+                .collect();
+            let thd_pct = peaks.first().and_then(|pk| sp.thd_pct(pk.frequency_hz));
+            Ok(SpectrumView {
+                channel: number,
+                window,
+                bin_hz: sp.bin_hz,
+                peaks,
+                thd_pct,
+        })
+        })
+        .await
+        .map(Json)
     }
 
     #[tool(description = "Avvia la registrazione dei frame su disco in un formato csv, npy o wav.")]
@@ -253,7 +261,8 @@ impl H6022Mcp {
     pub async fn stop_recording(&self) -> Result<Json<RecordSummaryView>, ErrorData> {
         let taken = self.recorder()?.take();
         let recorder = taken.ok_or_else(|| invalid("nessuna registrazione attiva"))?;
-        let summary = recorder.stop().map_err(|e| internal(e.to_string()))?;
+        // Lo stop aspetta il thread di scrittura e svuota i buffer su disco.
+        let summary = offload(move || recorder.stop().map_err(|e| internal(e.to_string()))).await?;
         Ok(Json(record_summary_view(summary)))
     }
 
@@ -262,20 +271,24 @@ impl H6022Mcp {
         let number = params.0.channel;
         let ch = channel(number)?;
         let frame = self.latest()?;
-        let wave = wave_of(&frame, ch)?;
-        let m = measure_wave(wave);
-        let thd = m.frequency.and_then(|f| spectrum_of(wave, Window::FlatTop).thd_pct(f));
-        let kind = classify(&m, thd);
-        let probe = frame.config.probe[usize::from(number - 1)];
-        Ok(Json(AnalysisView {
-            channel: number,
-            kind,
-            summary: describe(kind, &m),
-            suggested_time_per_div_s: m.period.map(|p| 0.3 * p),
-            suggested_range_v: suggested_range(&m, probe),
-            measures: channel_measures(number, std::slice::from_ref(&m)),
-            thd_pct: thd,
-        }))
+        offload(move || {
+            let wave = wave_of(&frame, ch)?;
+            let m = measure_wave(wave);
+            let thd = m.frequency.and_then(|f| spectrum_of(wave, Window::FlatTop).thd_pct(f));
+            let kind = classify(&m, thd);
+            let probe = frame.config.probe[usize::from(number - 1)];
+            Ok(AnalysisView {
+                channel: number,
+                kind,
+                summary: describe(kind, &m),
+                suggested_time_per_div_s: m.period.map(|p| 0.3 * p),
+                suggested_range_v: suggested_range(&m, probe),
+                measures: channel_measures(number, std::slice::from_ref(&m)),
+                thd_pct: thd,
+        })
+        })
+        .await
+        .map(Json)
     }
 }
 
@@ -438,6 +451,14 @@ fn wait_triggered(rx: &Receiver<Arc<Frame>>, timeout: Duration) -> Option<Arc<Fr
 }
 
 /// Raccoglie fino a `n` frame; ne restituisce meno se scade il tempo.
+/// Esegue un calcolo o un'attesa bloccante fuori dai thread di tokio, che servono anche il
+/// WebSocket del display e le altre richieste.
+pub(crate) async fn offload<T: Send + 'static>(
+    work: impl FnOnce() -> Result<T, ErrorData> + Send + 'static,
+) -> Result<T, ErrorData> {
+    tokio::task::spawn_blocking(work).await.map_err(|e| internal(e.to_string()))?
+}
+
 fn collect_frames(rx: &Receiver<Arc<Frame>>, n: usize, timeout: Duration) -> Vec<Arc<Frame>> {
     let deadline = Instant::now() + timeout;
     let mut frames = Vec::with_capacity(n);

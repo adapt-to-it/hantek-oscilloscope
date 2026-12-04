@@ -253,7 +253,7 @@ pub fn decode(
 
 /// Avvia una registrazione con i parametri dello strumento MCP `start_recording`.
 /// Una registrazione già finita per limite viene chiusa prima; una ancora attiva dà errore.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn start_recording(state: State<'_, AppState>, params: RecordParams) -> Result<RecordingView, String> {
     let mut slot = state.recorder.lock().unwrap();
     if let Some(old) = slot.take() {
@@ -270,7 +270,7 @@ pub fn start_recording(state: State<'_, AppState>, params: RecordParams) -> Resu
 }
 
 /// Ferma la registrazione e restituisce il riepilogo.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn stop_recording(state: State<'_, AppState>) -> Result<RecordSummaryView, String> {
     let recorder = state.recorder.lock().unwrap().take().ok_or("nessuna registrazione attiva")?;
     recorder.stop().map(record_summary_view).map_err(|e| e.to_string())

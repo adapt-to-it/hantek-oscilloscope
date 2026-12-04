@@ -18,6 +18,11 @@ Changes in each release of Hantek Oscilloscope. The installers are on the
 - `h6022 measure --probe1 / --probe2`: probe attenuation, for example 10 with x10 probes.
 
 ### Changed
+- MCP server: measurements, spectrum, analysis, decoders, `find_pattern`, export and the end
+  of a recording run off the async threads. The server has two of them, shared with the
+  display WebSocket: two long `measure` calls on 1M-sample records used to stall every other
+  request for up to 650 ms, now 20 ms as at rest.
+- Desktop app: starting and stopping a recording no longer runs on the window thread.
 - `h6022 info`, `capture` and `measure` work while the app or `h6022 serve` is open: they go
   through the server instead of failing on the busy USB device, and restore its settings
   afterwards. `bench` and `eeprom` explain that the device is in use.

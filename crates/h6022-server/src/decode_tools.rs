@@ -20,14 +20,14 @@ use crate::api_decode::{
     AnnotationView, ChannelParams, ClassificationView, DecodeParams, DecodeView, ExportFormatName, ExportParams,
     ExportView, MatchView, MatchesView, ParityName, PatternParams, SegmentView, SegmentsParams, SegmentsView,
 };
-use crate::tools::{H6022Mcp, channel, internal, invalid, wave_of};
+use crate::tools::{H6022Mcp, channel, internal, invalid, offload, wave_of};
 
 #[tool_router(router = decode_router, vis = "pub(crate)")]
 impl H6022Mcp {
     #[tool(description = "Decodifica un protocollo sull'ultimo frame e restituisce le annotazioni con il riepilogo.")]
     pub async fn decode(&self, params: Parameters<DecodeParams>) -> Result<Json<DecodeView>, ErrorData> {
         let frame = self.latest()?;
-        decode_view(&frame, params.0).map(Json)
+        offload(move || decode_view(&frame, params.0)).await.map(Json)
     }
 
     #[tool(description = "Classifica il segnale di un canale sull'ultimo frame e suggerisce i decoder adatti.")]
@@ -37,7 +37,7 @@ impl H6022Mcp {
     ) -> Result<Json<ClassificationView>, ErrorData> {
         let ch = channel(params.0.channel)?;
         let frame = self.latest()?;
-        Ok(Json(classification_view(wave_of(&frame, ch)?)))
+        offload(move || Ok(classification_view(wave_of(&frame, ch)?))).await.map(Json)
     }
 
     #[tool(description = "Trova i pacchetti di un canale sull'ultimo frame, separati da pause di linea costante.")]
@@ -48,13 +48,17 @@ impl H6022Mcp {
             return Err(invalid("min_gap_s deve essere positivo"));
         }
         let frame = self.latest()?;
-        let wave = wave_of(&frame, ch)?;
-        let trace = digitize(wave, None);
-        let segments = segment(&trace, p.min_gap_s)
-            .into_iter()
-            .map(|s| SegmentView { start_s: s.start_s, end_s: s.end_s, transitions: s.transitions })
-            .collect();
-        Ok(Json(SegmentsView { segments }))
+        offload(move || {
+            let wave = wave_of(&frame, ch)?;
+            let trace = digitize(wave, None);
+            let segments = segment(&trace, p.min_gap_s)
+                .into_iter()
+                .map(|s| SegmentView { start_s: s.start_s, end_s: s.end_s, transitions: s.transitions })
+                .collect();
+            Ok(SegmentsView { segments })
+        })
+        .await
+        .map(Json)
     }
 
     #[tool(description = "Cerca un tratto del canale sull'ultimo frame e restituisce le posizioni dove ricorre.")]
@@ -70,19 +74,23 @@ impl H6022Mcp {
             return Err(invalid("max_matches deve essere tra 1 e 200"));
         }
         let frame = self.latest()?;
-        let wave = wave_of(&frame, ch)?;
-        let template = template_of(wave, p.start_s, p.end_s)?;
-        let matches = find(wave, &template, min_score, max_matches)
-            .into_iter()
-            .map(|m| MatchView { time_s: m.time_s, score: m.score })
-            .collect();
-        Ok(Json(MatchesView { matches }))
+        offload(move || {
+            let wave = wave_of(&frame, ch)?;
+            let template = template_of(wave, p.start_s, p.end_s)?;
+            let matches = find(wave, &template, min_score, max_matches)
+                .into_iter()
+                .map(|m| MatchView { time_s: m.time_s, score: m.score })
+                .collect();
+            Ok(MatchesView { matches })
+        })
+        .await
+        .map(Json)
     }
 
     #[tool(description = "Esporta i canali attivi digitalizzati in un file vcd o sigrok sr; nel vcd entrano anche le annotazioni.")]
     pub async fn export_logic(&self, params: Parameters<ExportParams>) -> Result<Json<ExportView>, ErrorData> {
         let frame = self.latest()?;
-        Ok(Json(export_view(&frame, params.0)?))
+        offload(move || export_view(&frame, params.0)).await.map(Json)
     }
 }
 

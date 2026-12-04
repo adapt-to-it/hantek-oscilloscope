@@ -5,7 +5,7 @@
 //! proxy si collega al server già attivo oppure ne avvia uno. Il dispositivo USB resta di
 //! un solo processo: il proxy non lo apre mai.
 
-use std::net::{SocketAddr, TcpStream};
+use std::net::SocketAddr;
 use std::process::{Child, Command};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -92,8 +92,9 @@ impl Proxy {
         Proxy { config: Arc::new(config), upstream: Arc::default() }
     }
 
-    fn port_open(&self) -> bool {
-        TcpStream::connect_timeout(&self.config.addr, Duration::from_millis(300)).is_ok()
+    async fn port_open(&self) -> bool {
+        let connect = tokio::net::TcpStream::connect(self.config.addr);
+        matches!(tokio::time::timeout(Duration::from_millis(300), connect).await, Ok(Ok(_)))
     }
 
     /// Garantisce un server in ascolto e un client collegato.
@@ -103,7 +104,7 @@ impl Proxy {
         }
         up.client = None;
         let addr = self.config.addr;
-        if !self.port_open() {
+        if !self.port_open().await {
             let spawn = self.config.spawn.as_ref().ok_or_else(|| {
                 format!("Nessun server su {addr}: avviare l'app o `h6022 serve`.")
             })?;
@@ -117,7 +118,7 @@ impl Proxy {
                 .map_err(|e| format!("Avvio del server ({}) non riuscito: {e}", spawn.program))?;
             up.child = Some(ChildGuard::new(child));
             let start = Instant::now();
-            while !self.port_open() {
+            while !self.port_open().await {
                 if let Some(guard) = up.child.as_mut()
                     && let Ok(Some(status)) = guard.child.try_wait()
                 {
@@ -200,7 +201,10 @@ impl Proxy {
     pub async fn close(&self) {
         let mut up = self.upstream.lock().await;
         up.client = None;
-        up.child = None;
+        // Lo spegnimento del figlio può attendere fino a STOP_TIMEOUT: fuori dai thread di tokio.
+        if let Some(child) = up.child.take() {
+            let _ = tokio::task::spawn_blocking(move || drop(child)).await;
+        }
     }
 }
 
