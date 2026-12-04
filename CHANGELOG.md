@@ -18,6 +18,9 @@ Changes in each release of Hantek Oscilloscope. The installers are on the
 - `h6022 measure --probe1 / --probe2`: probe attenuation, for example 10 with x10 probes.
 
 ### Changed
+- `h6022 info`, `capture` and `measure` work while the app or `h6022 serve` is open: they go
+  through the server instead of failing on the busy USB device, and restore its settings
+  afterwards. `bench` and `eeprom` explain that the device is in use.
 - `h6022 measure` in normal mode explains that no edge crossed the trigger level when no frame
   arrives, instead of a bare timeout.
 - README: the MCP section becomes "Use with AI agents", with the CLI and MCP side by side.

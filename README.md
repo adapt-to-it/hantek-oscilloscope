@@ -173,6 +173,11 @@ recordings that span several commands need the app or `h6022 serve` running: a s
 by a single command stops with it, so `start-recording` then waits for `--max-seconds` or
 `--max-frames`.
 
+The classic commands `info`, `capture` and `measure` also work while the app is open: they go
+through it, and its settings are restored afterwards. `bench` and `eeprom` need the USB device
+for themselves, so close the app first. Set `H6022_PORT` if the server is not on the default
+port.
+
 ### MCP, for every other client
 
 The app and `h6022 serve` expose an MCP server over HTTP at `http://127.0.0.1:<port>/mcp`.

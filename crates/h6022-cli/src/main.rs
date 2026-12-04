@@ -2,6 +2,7 @@
 
 mod agent;
 mod parse;
+mod routed;
 
 use std::fs::File;
 use std::io::{BufWriter, Write};
@@ -163,7 +164,26 @@ fn main() -> Result<()> {
         return agent::run(&tools, sub);
     }
     let cli = Cli::from_arg_matches(&matches).unwrap_or_else(|e| e.exit());
+    // Con l'app o `serve` aperti l'USB è occupato: i comandi passano dal server.
+    let port = std::env::var("H6022_PORT")
+        .ok()
+        .and_then(|p| p.parse().ok())
+        .unwrap_or(h6022_server::DEFAULT_PORT);
+    let routed = routed::server_listening(port);
     match cli.command {
+        Command::Info if routed => routed::info(port),
+        Command::Capture {
+            rate,
+            channels,
+            range1,
+            range2,
+            samples,
+            out,
+            raw,
+        } if routed => routed::capture(port, rate, channels, [range1, range2], samples, &out, raw),
+        Command::Bench { .. } if routed => Err(routed::busy("bench")),
+        Command::Eeprom { .. } if routed => Err(routed::busy("eeprom")),
+        Command::Measure(args) if routed && !args.sim => routed::measure(port, &args),
         Command::Info => info(),
         Command::Capture {
             rate,
