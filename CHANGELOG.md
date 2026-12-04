@@ -3,7 +3,7 @@
 Changes in each release of Hantek Oscilloscope. The installers are on the
 [Releases](https://github.com/adapt-to-it/hantek-oscilloscope/releases) page.
 
-## Unreleased
+## 0.2.4
 
 ### Added
 - `h6022 help`: the full reference of every command and option in a single output, generated
@@ -36,6 +36,15 @@ Changes in each release of Hantek Oscilloscope. The installers are on the
 - `h6022 measure` in normal mode explains that no edge crossed the trigger level when no frame
   arrives, instead of a bare timeout.
 - README: the MCP section becomes "Use with AI agents", with the CLI and MCP side by side.
+
+### Fixed
+- Desktop app: the Display section has the Persistence switch and the cursor controls (off,
+  time, voltage, both, and the reference channel for voltage cursors). The display could draw
+  both, but nothing turned them on. Thanks to @fsikeda
+  ([#8](https://github.com/adapt-to-it/hantek-oscilloscope/issues/8)).
+- Desktop app: traces no longer disappear at fast time bases (below about 5 µs/div at
+  16 MSa/s). With fewer samples than display columns the line broke at every empty column;
+  samples are now joined by straight segments.
 
 ## 0.2.3
 
