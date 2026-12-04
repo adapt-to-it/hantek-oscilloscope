@@ -17,7 +17,12 @@ pub trait Transport {
 
     /// Apre una coda di `queue_depth` trasferimenti bulk IN da `transfer_size` byte.
     /// I trasferimenti partono subito, prima del comando di avvio.
-    fn open_bulk(&self, endpoint: u8, transfer_size: usize, queue_depth: usize) -> Result<Self::Bulk>;
+    fn open_bulk(
+        &self,
+        endpoint: u8,
+        transfer_size: usize,
+        queue_depth: usize,
+    ) -> Result<Self::Bulk>;
 }
 
 /// Sorgente continua di dati bulk.

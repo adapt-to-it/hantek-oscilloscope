@@ -38,7 +38,14 @@ pub struct Annotation {
 
 impl Annotation {
     pub fn new(start_s: f64, end_s: f64, kind: &'static str, text: impl Into<String>) -> Self {
-        Annotation { start_s, end_s, kind, text: text.into(), value: None, error: false }
+        Annotation {
+            start_s,
+            end_s,
+            kind,
+            text: text.into(),
+            value: None,
+            error: false,
+        }
     }
 
     pub fn with_value(mut self, value: u64) -> Self {

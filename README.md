@@ -141,27 +141,58 @@ To build and use the command-line tool:
 cargo run --release -p h6022-cli -- info
 ```
 
-The CLI offers the `info`, `capture`, `bench`, `eeprom`, `measure` and `serve` commands.
+The CLI offers the `info`, `capture`, `bench`, `eeprom`, `measure`, `serve`, `mcp-proxy` and
+`tool` commands. `measure` takes `--probe1` and `--probe2` for x10 probes.
 
-## MCP server
+## Use with AI agents
 
-The app and `h6022 serve` start an MCP server on `127.0.0.1`. An AI agent can configure the
-oscilloscope, capture, measure, decode and record. The available tools are `device_status`,
-`get_config`, `set_config`, `run`, `stop`, `capture`, `snapshot`, `measure`, `spectrum`,
-`decode`, `analyze_signal`, `classify_signal`, `find_pattern`, `find_packets`,
-`start_recording`, `stop_recording` and `export_logic`.
+An AI agent can configure the oscilloscope, capture, measure, decode and record, in two ways.
+Both use the same tools: `device_status`, `get_config`, `set_config`, `run`, `stop`,
+`capture`, `snapshot`, `measure`, `spectrum`, `decode`, `analyze_signal`, `classify_signal`,
+`find_pattern`, `find_packets`, `start_recording`, `stop_recording` and `export_logic`.
 
-Claude Code connects to an HTTP MCP server once at startup, so it marks the server as failed
-when the app is not open yet. Use the stdio proxy instead:
+Both attach to the running app or `h6022 serve` on `127.0.0.1`, so the agent works on the
+instrument you are looking at. When neither is running, they start `h6022 serve` themselves and
+stop it when done. The USB device has a single owner, so start the app first if you want the
+window.
+
+### CLI, for agents with a shell
+
+Claude Code, Codex and other agents that run commands can use `h6022 tool`, with one command
+per tool and its options listed by `--help`. The output is JSON.
+
+```bash
+h6022 tool --help
+h6022 tool set-config --probe1 10 --trigger-level-v 1.2
+h6022 tool measure --frames 5
+h6022 tool start-recording --path run.csv --max-seconds 10
+```
+
+Options: `--port`, `--sim` (start the simulator) and `--no-spawn` (attach only). Settings and
+recordings that span several commands need the app or `h6022 serve` running: a server started
+by a single command stops with it, so `start-recording` then waits for `--max-seconds` or
+`--max-frames`.
+
+`h6022 help` prints every command and option in one go, which is the quickest way for an agent
+to learn the CLI; `h6022 help tool measure` prints a single command.
+
+The classic commands `info`, `capture` and `measure` also work while the app is open: they go
+through it, and its settings are restored afterwards. `bench` and `eeprom` need the USB device
+for themselves, so close the app first. Set `H6022_PORT` if the server is not on the default
+port.
+
+### MCP, for every other client
+
+The app and `h6022 serve` expose an MCP server over HTTP at `http://127.0.0.1:<port>/mcp`.
+For local clients, such as Claude Code, Claude Desktop or Cursor, use the stdio proxy: it is
+always available, even when the app is closed.
 
 ```bash
 claude mcp add h6022 -- h6022 mcp-proxy
 ```
 
-The proxy always lists the tools. On the first tool call it attaches to the running app or
-`h6022 serve`, or starts `h6022 serve` itself and stops it on exit. Options: `--port`, `--sim`
-and `--no-spawn`. The app and the proxy cannot both own the USB device, so start the app first
-if you want the window.
+The proxy lists the tools itself. On the first tool call it attaches to the app or
+`h6022 serve`, or starts `h6022 serve`. Options: `--port`, `--sim` and `--no-spawn`.
 
 ## Python
 

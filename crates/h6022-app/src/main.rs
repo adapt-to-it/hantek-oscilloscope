@@ -26,8 +26,13 @@ fn main() {
         .ok()
         .and_then(|p| p.parse().ok())
         .unwrap_or(h6022_server::DEFAULT_PORT);
-    let (source, name, firmware): (Box<dyn SampleSource>, &'static str, Option<u16>) = if simulated {
-        (Box::new(SimulatedSource::bench_default()), "simulator", None)
+    let (source, name, firmware): (Box<dyn SampleSource>, &'static str, Option<u16>) = if simulated
+    {
+        (
+            Box::new(SimulatedSource::bench_default()),
+            "simulator",
+            None,
+        )
     } else {
         match HardwareSource::open() {
             Ok(source) => {
@@ -36,7 +41,11 @@ fn main() {
             }
             Err(e) => {
                 eprintln!("dispositivo non disponibile ({e}): uso il simulatore");
-                (Box::new(SimulatedSource::bench_default()), "simulator", None)
+                (
+                    Box::new(SimulatedSource::bench_default()),
+                    "simulator",
+                    None,
+                )
             }
         }
     };
@@ -44,7 +53,9 @@ fn main() {
     let engine = Engine::start(source, view.initial_config()).expect("avvio del motore");
 
     let (server, server_status) = if with_server {
-        let config = h6022_server::ServerConfig { addr: std::net::SocketAddr::from(([127, 0, 0, 1], port)) };
+        let config = h6022_server::ServerConfig {
+            addr: std::net::SocketAddr::from(([127, 0, 0, 1], port)),
+        };
         match h6022_server::spawn(engine.clone(), name, config) {
             Ok(server) => {
                 let status = format!("MCP http://{}/mcp", server.addr());

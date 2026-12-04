@@ -11,7 +11,9 @@ use h6022_usb::ChannelMode;
 
 use crate::source::{SampleSource, VoltBlock};
 use crate::trigger::Trigger;
-use crate::types::{CoreError, CoreResult, EngineConfig, EngineStats, Frame, RunState, TriggerMode};
+use crate::types::{
+    CoreError, CoreResult, EngineConfig, EngineStats, Frame, RunState, TriggerMode,
+};
 
 /// In modalità Auto, senza trigger per questo tempo il motore pubblica un frame non sincronizzato.
 pub const AUTO_TIMEOUT: Duration = Duration::from_millis(100);
@@ -31,7 +33,10 @@ pub struct Engine;
 
 impl Engine {
     /// Configura la sorgente e avvia il thread di acquisizione.
-    pub fn start(mut source: Box<dyn SampleSource>, config: EngineConfig) -> CoreResult<EngineHandle> {
+    pub fn start(
+        mut source: Box<dyn SampleSource>,
+        config: EngineConfig,
+    ) -> CoreResult<EngineHandle> {
         validate(&config)?;
         source.configure(&config.acquisition)?;
         let shared = Arc::new(Mutex::new(Shared {
@@ -278,7 +283,8 @@ impl Worker {
         }
         // Ogni tratto tra due interruzioni è continuo: trigger e frame non le attraversano.
         let block = std::mem::take(&mut self.block);
-        let ch2 = |from: usize, to: usize| -> &[f32] { if dual { &block.ch2[from..to] } else { &[] } };
+        let ch2 =
+            |from: usize, to: usize| -> &[f32] { if dual { &block.ch2[from..to] } else { &[] } };
         let mut triggers = 0;
         let mut from = 0;
         for &at in &block.breaks {
@@ -345,7 +351,10 @@ impl Worker {
             if start < ring_start {
                 continue;
             }
-            if self.last_frame.is_some_and(|last| now.duration_since(last) < MIN_FRAME_INTERVAL) {
+            if self
+                .last_frame
+                .is_some_and(|last| now.duration_since(last) < MIN_FRAME_INTERVAL)
+            {
                 continue;
             }
             let (ch1, ch2) = self.cut((start - ring_start) as usize, len);
@@ -419,10 +428,12 @@ impl Worker {
         });
         shared.stats.frames += 1;
         shared.latest = Some(Arc::clone(&frame));
-        shared.subscribers.retain(|tx| match tx.try_send(Arc::clone(&frame)) {
-            Ok(()) | Err(TrySendError::Full(_)) => true,
-            Err(TrySendError::Disconnected(_)) => false,
-        });
+        shared
+            .subscribers
+            .retain(|tx| match tx.try_send(Arc::clone(&frame)) {
+                Ok(()) | Err(TrySendError::Full(_)) => true,
+                Err(TrySendError::Disconnected(_)) => false,
+            });
         drop(shared);
         self.last_frame = Some(now);
         self.quiet_since = now;

@@ -1,6 +1,9 @@
 //! Riga di comando `h6022` per l'oscilloscopio Hantek 6022BE.
 
+mod agent;
+mod guide;
 mod parse;
+mod routed;
 
 use std::fs::File;
 use std::io::{BufWriter, Write};
@@ -10,7 +13,7 @@ use std::sync::mpsc::RecvTimeoutError;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
-use clap::{Args, Parser, Subcommand};
+use clap::{Args, CommandFactory, FromArgMatches, Parser, Subcommand};
 use h6022_core::hardware::HardwareSource;
 use h6022_core::sim::SimulatedSource;
 use h6022_core::{
@@ -19,13 +22,11 @@ use h6022_core::{
 };
 use h6022_dsp::{Measurements, Waveform, Window};
 use h6022_usb::{
-    AcquisitionConfig, Block, Channel, ChannelMode, Coupling, Hantek6022, SampleRate,
-    StreamConfig, StreamStats, VoltageRange, fault,
+    AcquisitionConfig, Block, Channel, ChannelMode, Coupling, Hantek6022, SampleRate, StreamConfig,
+    StreamStats, VoltageRange, fault,
 };
 
-use parse::{
-    parse_channels, parse_mode, parse_range, parse_rate, parse_trigger_source, parse_u16,
-};
+use parse::{parse_channels, parse_mode, parse_range, parse_rate, parse_trigger_source, parse_u16};
 
 #[derive(Parser)]
 #[command(
@@ -53,8 +54,8 @@ enum Command {
         /// Portata del canale 1 in volt: 5, 2.5, 1, 0.5.
         #[arg(long, value_parser = parse_range)]
         range1: VoltageRange,
-        /// Portata del canale 2 in volt: 5, 2.5, 1, 0.5.
-        #[arg(long, value_parser = parse_range)]
+        /// Portata del canale 2 in volt: 5, 2.5, 1, 0.5. Ignorata con un solo canale.
+        #[arg(long, value_parser = parse_range, default_value = "5")]
         range2: VoltageRange,
         /// Campioni per canale.
         #[arg(long)]
@@ -126,8 +127,8 @@ struct MeasureArgs {
     /// Portata del canale 1 in volt: 5, 2.5, 1, 0.5.
     #[arg(long, value_parser = parse_range)]
     range1: VoltageRange,
-    /// Portata del canale 2 in volt: 5, 2.5, 1, 0.5.
-    #[arg(long, value_parser = parse_range)]
+    /// Portata del canale 2 in volt: 5, 2.5, 1, 0.5. Ignorata con un solo canale.
+    #[arg(long, value_parser = parse_range, default_value = "5")]
     range2: VoltageRange,
     /// Campioni per canale in ogni frame.
     #[arg(long, default_value_t = 100_000)]
@@ -138,20 +139,97 @@ struct MeasureArgs {
     /// Livello del trigger in volt.
     #[arg(long, default_value_t = 1.5, allow_negative_numbers = true)]
     trigger_level: f32,
-    /// Sorgente del trigger: 1 o 2.
-    #[arg(long, value_parser = parse_trigger_source)]
+    /// Sorgente del trigger: 1 o 2 (2 richiede --channels 2).
+    #[arg(long, value_parser = parse_trigger_source, default_value = "1")]
     trigger_source: Channel,
     /// Modalità del trigger: auto o normal.
     #[arg(long, value_parser = parse_mode)]
     mode: TriggerMode,
+    /// Attenuazione della sonda sul canale 1, per esempio 10 per una sonda x10.
+    #[arg(long, default_value_t = 1.0)]
+    probe1: f32,
+    /// Attenuazione della sonda sul canale 2.
+    #[arg(long, default_value_t = 1.0)]
+    probe2: f32,
     /// Usa il simulatore invece del dispositivo.
     #[arg(long)]
     sim: bool,
 }
 
 fn main() -> Result<()> {
-    let cli = Cli::parse();
+    // Uscita troncata (`| head`): println! va in panic sul pipe chiuso. Il messaggio non
+    // si stampa e il panic risale fino a qui, così i Drop (dispositivo, server) girano.
+    let default_hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        if !is_closed_stdout(info.payload()) {
+            default_hook(info);
+        }
+    }));
+    match std::panic::catch_unwind(run) {
+        Ok(result) => result,
+        Err(payload) if is_closed_stdout(payload.as_ref()) => Ok(()),
+        Err(payload) => std::panic::resume_unwind(payload),
+    }
+}
+
+/// Vero per il panic di println! quando stdout non accetta più dati.
+fn is_closed_stdout(payload: &(dyn std::any::Any + Send)) -> bool {
+    let text = payload
+        .downcast_ref::<String>()
+        .map(String::as_str)
+        .or_else(|| payload.downcast_ref::<&str>().copied());
+    text.is_some_and(|t| t.starts_with("failed printing to stdout"))
+}
+
+fn run() -> Result<()> {
+    let tools = h6022_server::tools::H6022Mcp::tool_definitions();
+    let root = || {
+        Cli::command()
+            .subcommand(agent::command(&tools))
+            .disable_help_subcommand(true)
+            .subcommand(guide::command())
+    };
+    let matches = root().get_matches();
+    match matches.subcommand() {
+        Some((agent::NAME, sub)) => return agent::run(&tools, sub),
+        Some((guide::NAME, sub)) => {
+            let path: Vec<String> = sub
+                .get_many::<String>("command")
+                .into_iter()
+                .flatten()
+                .cloned()
+                .collect();
+            return guide::run(root(), &path);
+        }
+        _ => {}
+    }
+    let cli = Cli::from_arg_matches(&matches).unwrap_or_else(|e| e.exit());
+    // Con l'app o `serve` aperti l'USB è occupato: i comandi passano dal server.
+    let port = std::env::var("H6022_PORT")
+        .ok()
+        .and_then(|p| p.parse().ok())
+        .unwrap_or(h6022_server::DEFAULT_PORT);
+    if let Command::Measure(args) = &cli.command
+        && args.trigger_source == Channel::Ch2
+        && args.channels == ChannelMode::Single
+    {
+        bail!("--trigger-source 2 richiede --channels 2");
+    }
+    let routed = routed::server_listening(port);
     match cli.command {
+        Command::Info if routed => routed::info(port),
+        Command::Capture {
+            rate,
+            channels,
+            range1,
+            range2,
+            samples,
+            out,
+            raw,
+        } if routed => routed::capture(port, rate, channels, [range1, range2], samples, &out, raw),
+        Command::Bench { .. } if routed => Err(routed::busy("bench")),
+        Command::Eeprom { .. } if routed => Err(routed::busy("eeprom")),
+        Command::Measure(args) if routed && !args.sim => routed::measure(port, &args),
         Command::Info => info(),
         Command::Capture {
             rate,
@@ -169,8 +247,16 @@ fn main() -> Result<()> {
         } => bench(rate, channels, seconds),
         Command::Eeprom { offset, len } => eeprom(offset, len),
         Command::Measure(args) => run_measure(&args),
-        Command::Serve { port, sim, stop_on_stdin_eof } => serve(port, sim, stop_on_stdin_eof),
-        Command::McpProxy { port, sim, no_spawn } => mcp_proxy(port, sim, no_spawn),
+        Command::Serve {
+            port,
+            sim,
+            stop_on_stdin_eof,
+        } => serve(port, sim, stop_on_stdin_eof),
+        Command::McpProxy {
+            port,
+            sim,
+            no_spawn,
+        } => mcp_proxy(port, sim, no_spawn),
     }
 }
 
@@ -204,7 +290,10 @@ fn info() -> Result<()> {
     let cal = dev.calibration();
     println!();
     println!("Calibrazione (offset in conteggi ADC, gain):");
-    println!("{:<8}{:<12}{:>12}{:>12}", "canale", "portata", "offset", "gain");
+    println!(
+        "{:<8}{:<12}{:>12}{:>12}",
+        "canale", "portata", "offset", "gain"
+    );
     for (i, channel) in [Channel::Ch1, Channel::Ch2].into_iter().enumerate() {
         for range in VoltageRange::all() {
             println!(
@@ -331,7 +420,10 @@ fn bench(rate: SampleRate, mode: ChannelMode, seconds: f64) -> Result<()> {
             "FIFO piena: {n} volte (contatore modulo 65536); segmenti ricevuti: {}, ognuno senza perdite",
             stats.segments
         ),
-        None => println!("FIFO piena: non rilevabile con il firmware {:#06x}", dev.firmware_version()),
+        None => println!(
+            "FIFO piena: non rilevabile con il firmware {:#06x}",
+            dev.firmware_version()
+        ),
     }
     if let Some(info) = dev.firmware_info()?
         && info.fault != fault::NONE
@@ -369,7 +461,10 @@ fn serve(port: u16, sim: bool, stop_on_stdin_eof: bool) -> Result<()> {
     let (source, name): (Box<dyn SampleSource>, &'static str) = if sim {
         (Box::new(SimulatedSource::bench_default()), "simulator")
     } else {
-        (Box::new(HardwareSource::open().context("apertura dell'Hantek 6022BE")?), "hardware")
+        (
+            Box::new(HardwareSource::open().context("apertura dell'Hantek 6022BE")?),
+            "hardware",
+        )
     };
     let config = EngineConfig {
         acquisition: AcquisitionConfig {
@@ -380,7 +475,9 @@ fn serve(port: u16, sim: bool, stop_on_stdin_eof: bool) -> Result<()> {
         },
         trigger: TriggerConfig {
             source: Channel::Ch1,
-            kind: TriggerKind::Edge { slope: Slope::Rising },
+            kind: TriggerKind::Edge {
+                slope: Slope::Rising,
+            },
             level: 1.5,
             hysteresis: TRIGGER_HYSTERESIS,
             holdoff: 0.0,
@@ -423,12 +520,17 @@ fn mcp_proxy(port: u16, sim: bool, no_spawn: bool) -> Result<()> {
     let spawn = if no_spawn {
         None
     } else {
-        let mut args = ["serve", "--port", &port.to_string(), "--stop-on-stdin-eof"].map(String::from).to_vec();
+        let mut args = ["serve", "--port", &port.to_string(), "--stop-on-stdin-eof"]
+            .map(String::from)
+            .to_vec();
         if sim {
             args.push("--sim".to_string());
         }
         let program = std::env::current_exe().context("percorso dell'eseguibile")?;
-        Some(h6022_server::proxy::SpawnCommand { program: program.to_string_lossy().into_owned(), args })
+        Some(h6022_server::proxy::SpawnCommand {
+            program: program.to_string_lossy().into_owned(),
+            args,
+        })
     };
     let config = h6022_server::proxy::ProxyConfig {
         addr: std::net::SocketAddr::from(([127, 0, 0, 1], port)),
@@ -442,6 +544,9 @@ fn mcp_proxy(port: u16, sim: bool, no_spawn: bool) -> Result<()> {
 
 /// Raccoglie `frames` frame dal motore e stampa le misure medie per canale.
 fn run_measure(args: &MeasureArgs) -> Result<()> {
+    if !(args.probe1 > 0.0 && args.probe2 > 0.0) {
+        bail!("--probe1 e --probe2 devono essere positivi");
+    }
     if args.frames == 0 {
         bail!("--frames deve essere maggiore di zero");
     }
@@ -465,7 +570,7 @@ fn run_measure(args: &MeasureArgs) -> Result<()> {
         mode: args.mode,
         record_length: args.record,
         pretrigger: PRETRIGGER,
-        probe: [1.0, 1.0],
+        probe: [args.probe1, args.probe2],
     };
 
     let source: Box<dyn SampleSource> = if args.sim {
@@ -482,6 +587,13 @@ fn run_measure(args: &MeasureArgs) -> Result<()> {
                  continui di poche migliaia di campioni: riduci --record, per esempio a 2000",
                 args.rate.label(),
                 if dual { "due canali" } else { "un canale" }
+            ))
+        } else if args.mode != TriggerMode::Auto {
+            // In normal senza fronti il motore non pubblica nulla.
+            err.context(format!(
+                "nessun fronte ha attraversato il livello di trigger di {} V: scegli un livello \
+                 dentro il segnale, controlla --probe1/--probe2, oppure usa --mode auto",
+                args.trigger_level
             ))
         } else {
             err

@@ -76,10 +76,22 @@ mod tests {
         let path = dir.join("rec.csv");
         let mut writer = crate::create(&path, Format::Csv).unwrap();
         writer
-            .write_frame(&frame(0, 1000.0, -0.001, vec![0.1, 0.2, 0.3], Some(vec![-1.0, -2.0, -3.0])))
+            .write_frame(&frame(
+                0,
+                1000.0,
+                -0.001,
+                vec![0.1, 0.2, 0.3],
+                Some(vec![-1.0, -2.0, -3.0]),
+            ))
             .unwrap();
         writer
-            .write_frame(&frame(1, 1000.0, 0.0, vec![0.4, 0.5, 0.6], Some(vec![-4.0, -5.0, -6.0])))
+            .write_frame(&frame(
+                1,
+                1000.0,
+                0.0,
+                vec![0.4, 0.5, 0.6],
+                Some(vec![-4.0, -5.0, -6.0]),
+            ))
             .unwrap();
         let summary = writer.finish().unwrap();
         assert_eq!(summary.frames, 2);

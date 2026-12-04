@@ -6,7 +6,8 @@ use std::sync::{Arc, MutexGuard};
 use std::time::{Duration, Instant};
 
 use h6022_core::{
-    EngineConfig, EngineHandle, Frame, LogicCond, LogicOp, RunState, Slope, TriggerKind, TriggerMode,
+    EngineConfig, EngineHandle, Frame, LogicCond, LogicOp, RunState, Slope, TriggerKind,
+    TriggerMode,
 };
 use h6022_dsp::measure::{Measurements, delay_seconds, measure as measure_wave, phase_degrees};
 use h6022_dsp::resample::min_max_decimate;
@@ -20,10 +21,11 @@ use rmcp::{ErrorData, Json, ServerHandler, tool, tool_handler, tool_router};
 
 use crate::AppState;
 use crate::api::{
-    AnalysisView, AnalyzeParams, CaptureParams, ChannelMeasures, CondName, ConfigPatch, ConfigView, CouplingName,
-    FormatName, FrameView, LogicOpName, LogicTrigger, MeasureParams, MeasureView, ModeName, PeakView, RecordParams,
-    RecordSummaryView, RecordingView, SequenceTrigger, SignalKind, SlopeName, SnapshotParams, SpectrumParams,
-    SpectrumView, StatusView, TraceView, WindowName,
+    AnalysisView, AnalyzeParams, CaptureParams, ChannelMeasures, CondName, ConfigPatch, ConfigView,
+    CouplingName, FormatName, FrameView, LogicOpName, LogicTrigger, MeasureParams, MeasureView,
+    ModeName, PeakView, RecordParams, RecordSummaryView, RecordingView, SequenceTrigger,
+    SignalKind, SlopeName, SnapshotParams, SpectrumParams, SpectrumView, StatusView, TraceView,
+    WindowName,
 };
 
 #[derive(Clone)]
@@ -34,7 +36,10 @@ pub struct H6022Mcp {
 
 impl H6022Mcp {
     pub fn new(state: AppState) -> H6022Mcp {
-        H6022Mcp { state, tool_router: Self::tool_router() + Self::decode_router() }
+        H6022Mcp {
+            state,
+            tool_router: Self::tool_router() + Self::decode_router(),
+        }
     }
 
     /// Definizioni degli strumenti senza motore, per il proxy stdio.
@@ -45,7 +50,9 @@ impl H6022Mcp {
 
 #[tool_router(router = tool_router)]
 impl H6022Mcp {
-    #[tool(description = "Restituisce stato, contatori, configurazione e registrazione del dispositivo.")]
+    #[tool(
+        description = "Restituisce stato, contatori, configurazione e registrazione del dispositivo."
+    )]
     pub async fn device_status(&self) -> Result<Json<StatusView>, ErrorData> {
         Ok(Json(self.status()?))
     }
@@ -55,12 +62,18 @@ impl H6022Mcp {
         Ok(Json(config_view(&self.state.engine.config())))
     }
 
-    #[tool(description = "Modifica la configurazione; i campi assenti restano invariati. \
-        Sopra i 45 MB/s la risposta contiene warning: il record deve stare in un segmento continuo.")]
-    pub async fn set_config(&self, params: Parameters<ConfigPatch>) -> Result<Json<ConfigView>, ErrorData> {
+    #[tool(
+        description = "Modifica la configurazione; i campi assenti restano invariati. \
+        Sopra i 45 MB/s la risposta contiene warning: il record deve stare in un segmento continuo."
+    )]
+    pub async fn set_config(
+        &self,
+        params: Parameters<ConfigPatch>,
+    ) -> Result<Json<ConfigView>, ErrorData> {
         let patch = params.0;
         let mut cfg = self.state.engine.config();
-        let touches_ch2 = patch.range2_v.is_some() || patch.coupling2.is_some() || patch.probe2.is_some();
+        let touches_ch2 =
+            patch.range2_v.is_some() || patch.coupling2.is_some() || patch.probe2.is_some();
 
         if let Some(hz) = patch.sample_rate_hz {
             if !(hz.is_finite() && hz > 0.0) {
@@ -101,9 +114,15 @@ impl H6022Mcp {
         if let Some(s) = patch.trigger_source {
             cfg.trigger.source = channel(s)?;
         }
-        let kinds = [patch.trigger_slope.is_some(), patch.trigger_logic.is_some(), patch.trigger_sequence.is_some()];
+        let kinds = [
+            patch.trigger_slope.is_some(),
+            patch.trigger_logic.is_some(),
+            patch.trigger_sequence.is_some(),
+        ];
         if kinds.iter().filter(|&&set| set).count() > 1 {
-            return Err(invalid("usa uno solo tra trigger_slope, trigger_logic e trigger_sequence"));
+            return Err(invalid(
+                "usa uno solo tra trigger_slope, trigger_logic e trigger_sequence",
+            ));
         }
         if let Some(s) = patch.trigger_slope {
             cfg.trigger.kind = TriggerKind::Edge { slope: slope(s) };
@@ -123,16 +142,24 @@ impl H6022Mcp {
         if let Some(h) = patch.trigger_holdoff_s {
             cfg.trigger.holdoff = h;
         }
-        if cfg.acquisition.mode == ChannelMode::Single && (touches_ch2 || cfg.trigger.source == Channel::Ch2) {
+        if cfg.acquisition.mode == ChannelMode::Single
+            && (touches_ch2 || cfg.trigger.source == Channel::Ch2)
+        {
             return Err(invalid("CH2 non attivo con un solo canale"));
         }
         if cfg.acquisition.mode == ChannelMode::Single
-            && matches!(cfg.trigger.kind, TriggerKind::Logic { .. } | TriggerKind::Sequence { .. })
+            && matches!(
+                cfg.trigger.kind,
+                TriggerKind::Logic { .. } | TriggerKind::Sequence { .. }
+            )
         {
             return Err(invalid("i trigger logic e sequence richiedono due canali"));
         }
 
-        self.state.engine.set_config(cfg).map_err(|e| invalid(e.to_string()))?;
+        self.state
+            .engine
+            .set_config(cfg)
+            .map_err(|e| invalid(e.to_string()))?;
         Ok(Json(config_view(&self.state.engine.config())))
     }
 
@@ -142,14 +169,21 @@ impl H6022Mcp {
         Ok(Json(self.status()?))
     }
 
-    #[tool(description = "Ferma la pubblicazione dei frame e restituisce lo stato del dispositivo.")]
+    #[tool(
+        description = "Ferma la pubblicazione dei frame e restituisce lo stato del dispositivo."
+    )]
     pub async fn stop(&self) -> Result<Json<StatusView>, ErrorData> {
         self.state.engine.pause();
         Ok(Json(self.status()?))
     }
 
-    #[tool(description = "Attende un frame con trigger in modalità singola e restituisce la traccia ridotta.")]
-    pub async fn capture(&self, params: Parameters<CaptureParams>) -> Result<Json<FrameView>, ErrorData> {
+    #[tool(
+        description = "Attende un frame con trigger in modalità singola e restituisce la traccia ridotta."
+    )]
+    pub async fn capture(
+        &self,
+        params: Parameters<CaptureParams>,
+    ) -> Result<Json<FrameView>, ErrorData> {
         let timeout = timeout_secs(params.0.timeout_s, 5.0)?;
         let points = points_of(params.0.points)?;
         let engine = &self.state.engine;
@@ -158,90 +192,132 @@ impl H6022Mcp {
         self.set_mode(TriggerMode::Single)?;
         engine.run();
 
-        let outcome = match tokio::task::spawn_blocking(move || wait_triggered(&rx, timeout)).await {
+        let outcome = match tokio::task::spawn_blocking(move || wait_triggered(&rx, timeout)).await
+        {
             Ok(Some(frame)) => Ok(frame),
-            Ok(None) => Err(internal(format!("nessun trigger entro {} s", timeout.as_secs_f64()))),
+            Ok(None) => Err(internal(format!(
+                "nessun trigger entro {} s",
+                timeout.as_secs_f64()
+            ))),
             Err(e) => Err(internal(e.to_string())),
         };
         let restored = self.restore(previous);
         let frame = outcome?;
         restored?;
-        Ok(Json(frame_view(&frame, points)))
+        offload(move || Ok(frame_view(&frame, points)))
+            .await
+            .map(Json)
     }
 
     #[tool(description = "Restituisce l'ultimo frame pubblicato come traccia ridotta.")]
-    pub async fn snapshot(&self, params: Parameters<SnapshotParams>) -> Result<Json<FrameView>, ErrorData> {
+    pub async fn snapshot(
+        &self,
+        params: Parameters<SnapshotParams>,
+    ) -> Result<Json<FrameView>, ErrorData> {
         let points = points_of(params.0.points)?;
         let frame = self.latest()?;
-        Ok(Json(frame_view(&frame, points)))
+        offload(move || Ok(frame_view(&frame, points)))
+            .await
+            .map(Json)
     }
 
     #[tool(description = "Media le misure su più frame consecutivi per ogni canale.")]
-    pub async fn measure(&self, params: Parameters<MeasureParams>) -> Result<Json<MeasureView>, ErrorData> {
+    pub async fn measure(
+        &self,
+        params: Parameters<MeasureParams>,
+    ) -> Result<Json<MeasureView>, ErrorData> {
         let n = frames_of(params.0.frames)?;
         let timeout = timeout_secs(params.0.timeout_s, 5.0)?;
         let rx = self.state.engine.subscribe();
-        let frames = tokio::task::spawn_blocking(move || collect_frames(&rx, n, timeout))
-            .await
-            .map_err(|e| internal(e.to_string()))?;
-        if frames.len() < n {
-            return Err(internal(format!(
-                "solo {} frame su {} entro {} s",
-                frames.len(),
-                n,
-                timeout.as_secs_f64()
-            )));
-        }
+        // Raccolta e calcolo fuori dai thread di tokio: con record lunghi le misure costano
+        // centinaia di ms per frame.
+        offload(move || {
+            let frames = collect_frames(&rx, n, timeout);
+            if frames.len() < n {
+                return Err(internal(format!(
+                    "solo {} frame su {} entro {} s",
+                    frames.len(),
+                    n,
+                    timeout.as_secs_f64()
+                )));
+            }
 
-        let last = Arc::clone(&frames[frames.len() - 1]);
-        let mut per_channel: Vec<(u8, Vec<Measurements>)> = vec![(1, Vec::new())];
-        if last.ch2.is_some() {
-            per_channel.push((2, Vec::new()));
-        }
-        for frame in &frames {
-            for (number, list) in per_channel.iter_mut() {
-                if let Some(wave) = wave_by_number(frame, *number) {
-                    list.push(measure_wave(wave));
+            let last = Arc::clone(&frames[frames.len() - 1]);
+            let mut per_channel: Vec<(u8, Vec<Measurements>)> = vec![(1, Vec::new())];
+            if last.ch2.is_some() {
+                per_channel.push((2, Vec::new()));
+            }
+            for frame in &frames {
+                for (number, list) in per_channel.iter_mut() {
+                    if let Some(wave) = wave_by_number(frame, *number) {
+                        list.push(measure_wave(wave));
+                    }
                 }
             }
-        }
-        let channels = per_channel.iter().map(|(number, list)| channel_measures(*number, list)).collect();
-        let (phase_deg, delay_s) = match (&last.ch1, &last.ch2) {
-            (a, Some(b)) => (phase_degrees(a, b), delay_seconds(a, b)),
-            _ => (None, None),
-        };
-        Ok(Json(MeasureView { frames: n as u32, channels, phase_deg, delay_s }))
+            let channels = per_channel
+                .iter()
+                .map(|(number, list)| channel_measures(*number, list))
+                .collect();
+            let (phase_deg, delay_s) = match (&last.ch1, &last.ch2) {
+                (a, Some(b)) => (phase_degrees(a, b), delay_seconds(a, b)),
+                _ => (None, None),
+            };
+            Ok(MeasureView {
+                frames: n as u32,
+                channels,
+                phase_deg,
+                delay_s,
+            })
+        })
+        .await
+        .map(Json)
     }
 
     #[tool(description = "Calcola lo spettro di un canale sull'ultimo frame, con picchi e THD.")]
-    pub async fn spectrum(&self, params: Parameters<SpectrumParams>) -> Result<Json<SpectrumView>, ErrorData> {
+    pub async fn spectrum(
+        &self,
+        params: Parameters<SpectrumParams>,
+    ) -> Result<Json<SpectrumView>, ErrorData> {
         let number = params.0.channel;
         let ch = channel(number)?;
         let window = params.0.window.unwrap_or(WindowName::FlatTop);
         let peaks_n = peaks_of(params.0.peaks)?;
         let frame = self.latest()?;
-        let wave = wave_of(&frame, ch)?;
-        let sp = spectrum_of(wave, window_of(window));
-        let peaks: Vec<PeakView> = sp
-            .peaks(peaks_n)
-            .into_iter()
-            .map(|pk| PeakView { frequency_hz: pk.frequency, vrms: pk.vrms, dbv: dbv(pk.vrms) })
-            .collect();
-        let thd_pct = peaks.first().and_then(|pk| sp.thd_pct(pk.frequency_hz));
-        Ok(Json(SpectrumView {
-            channel: number,
-            window,
-            bin_hz: sp.bin_hz,
-            peaks,
-            thd_pct,
-        }))
+        offload(move || {
+            let wave = wave_of(&frame, ch)?;
+            let sp = spectrum_of(wave, window_of(window));
+            let peaks: Vec<PeakView> = sp
+                .peaks(peaks_n)
+                .into_iter()
+                .map(|pk| PeakView {
+                    frequency_hz: pk.frequency,
+                    vrms: pk.vrms,
+                    dbv: dbv(pk.vrms),
+                })
+                .collect();
+            let thd_pct = peaks.first().and_then(|pk| sp.thd_pct(pk.frequency_hz));
+            Ok(SpectrumView {
+                channel: number,
+                window,
+                bin_hz: sp.bin_hz,
+                peaks,
+                thd_pct,
+            })
+        })
+        .await
+        .map(Json)
     }
 
     #[tool(description = "Avvia la registrazione dei frame su disco in un formato csv, npy o wav.")]
-    pub async fn start_recording(&self, params: Parameters<RecordParams>) -> Result<Json<RecordingView>, ErrorData> {
+    pub async fn start_recording(
+        &self,
+        params: Parameters<RecordParams>,
+    ) -> Result<Json<RecordingView>, ErrorData> {
         let mut slot = self.recorder()?;
         if slot.is_some() {
-            return Err(invalid("registrazione già attiva: chiama stop_recording prima"));
+            return Err(invalid(
+                "registrazione già attiva: chiama stop_recording prima",
+            ));
         }
         let recorder = start_recorder(&self.state.engine, params.0)?;
         let view = recording_view(recorder.status());
@@ -253,29 +329,41 @@ impl H6022Mcp {
     pub async fn stop_recording(&self) -> Result<Json<RecordSummaryView>, ErrorData> {
         let taken = self.recorder()?.take();
         let recorder = taken.ok_or_else(|| invalid("nessuna registrazione attiva"))?;
-        let summary = recorder.stop().map_err(|e| internal(e.to_string()))?;
+        // Lo stop aspetta il thread di scrittura e svuota i buffer su disco.
+        let summary = offload(move || recorder.stop().map_err(|e| internal(e.to_string()))).await?;
         Ok(Json(record_summary_view(summary)))
     }
 
-    #[tool(description = "Classifica il segnale di un canale sull'ultimo frame e suggerisce base dei tempi e portata.")]
-    pub async fn analyze_signal(&self, params: Parameters<AnalyzeParams>) -> Result<Json<AnalysisView>, ErrorData> {
+    #[tool(
+        description = "Classifica il segnale di un canale sull'ultimo frame e suggerisce base dei tempi e portata."
+    )]
+    pub async fn analyze_signal(
+        &self,
+        params: Parameters<AnalyzeParams>,
+    ) -> Result<Json<AnalysisView>, ErrorData> {
         let number = params.0.channel;
         let ch = channel(number)?;
         let frame = self.latest()?;
-        let wave = wave_of(&frame, ch)?;
-        let m = measure_wave(wave);
-        let thd = m.frequency.and_then(|f| spectrum_of(wave, Window::FlatTop).thd_pct(f));
-        let kind = classify(&m, thd);
-        let probe = frame.config.probe[usize::from(number - 1)];
-        Ok(Json(AnalysisView {
-            channel: number,
-            kind,
-            summary: describe(kind, &m),
-            suggested_time_per_div_s: m.period.map(|p| 0.3 * p),
-            suggested_range_v: suggested_range(&m, probe),
-            measures: channel_measures(number, std::slice::from_ref(&m)),
-            thd_pct: thd,
-        }))
+        offload(move || {
+            let wave = wave_of(&frame, ch)?;
+            let m = measure_wave(wave);
+            let thd = m
+                .frequency
+                .and_then(|f| spectrum_of(wave, Window::FlatTop).thd_pct(f));
+            let kind = classify(&m, thd);
+            let probe = frame.config.probe[usize::from(number - 1)];
+            Ok(AnalysisView {
+                channel: number,
+                kind,
+                summary: describe(kind, &m),
+                suggested_time_per_div_s: m.period.map(|p| 0.3 * p),
+                suggested_range_v: suggested_range(&m, probe),
+                measures: channel_measures(number, std::slice::from_ref(&m)),
+                thd_pct: thd,
+            })
+        })
+        .await
+        .map(Json)
     }
 }
 
@@ -316,11 +404,17 @@ impl H6022Mcp {
     }
 
     pub(crate) fn latest(&self) -> Result<Arc<Frame>, ErrorData> {
-        self.state.engine.latest_frame().ok_or_else(|| internal("nessun frame disponibile"))
+        self.state
+            .engine
+            .latest_frame()
+            .ok_or_else(|| internal("nessun frame disponibile"))
     }
 
     fn recorder(&self) -> Result<MutexGuard<'_, Option<Recorder>>, ErrorData> {
-        self.state.recorder.lock().map_err(|_| internal("registrazione non disponibile"))
+        self.state
+            .recorder
+            .lock()
+            .map_err(|_| internal("registrazione non disponibile"))
     }
 
     fn set_mode(&self, mode: TriggerMode) -> Result<(), ErrorData> {
@@ -377,7 +471,10 @@ fn range_from_volts(volts: f32) -> Result<VoltageRange, ErrorData> {
 pub(crate) fn wave_of(frame: &Frame, ch: Channel) -> Result<&Waveform, ErrorData> {
     match ch {
         Channel::Ch1 => Ok(&frame.ch1),
-        Channel::Ch2 => frame.ch2.as_ref().ok_or_else(|| invalid("CH2 non attivo: la modalità ha un solo canale")),
+        Channel::Ch2 => frame
+            .ch2
+            .as_ref()
+            .ok_or_else(|| invalid("CH2 non attivo: la modalità ha un solo canale")),
     }
 }
 
@@ -438,6 +535,16 @@ fn wait_triggered(rx: &Receiver<Arc<Frame>>, timeout: Duration) -> Option<Arc<Fr
 }
 
 /// Raccoglie fino a `n` frame; ne restituisce meno se scade il tempo.
+/// Esegue un calcolo o un'attesa bloccante fuori dai thread di tokio, che servono anche il
+/// WebSocket del display e le altre richieste.
+pub(crate) async fn offload<T: Send + 'static>(
+    work: impl FnOnce() -> Result<T, ErrorData> + Send + 'static,
+) -> Result<T, ErrorData> {
+    tokio::task::spawn_blocking(work)
+        .await
+        .map_err(|e| internal(e.to_string()))?
+}
+
 fn collect_frames(rx: &Receiver<Arc<Frame>>, n: usize, timeout: Duration) -> Vec<Arc<Frame>> {
     let deadline = Instant::now() + timeout;
     let mut frames = Vec::with_capacity(n);
@@ -484,7 +591,10 @@ fn frame_view(frame: &Frame, points: usize) -> FrameView {
 }
 
 fn mean_of(ms: &[Measurements], f: impl Fn(&Measurements) -> Option<f64>) -> Option<f64> {
-    let (sum, count) = ms.iter().filter_map(f).fold((0.0, 0usize), |(s, n), v| (s + v, n + 1));
+    let (sum, count) = ms
+        .iter()
+        .filter_map(f)
+        .fold((0.0, 0usize), |(s, n), v| (s + v, n + 1));
     (count > 0).then(|| sum / count as f64)
 }
 
@@ -517,7 +627,11 @@ fn channel_measures(channel: u8, ms: &[Measurements]) -> ChannelMeasures {
 }
 
 fn dbv(vrms: f32) -> f32 {
-    if vrms > 0.0 { (20.0 * vrms.log10()).max(-200.0) } else { -200.0 }
+    if vrms > 0.0 {
+        (20.0 * vrms.log10()).max(-200.0)
+    } else {
+        -200.0
+    }
 }
 
 fn window_of(name: WindowName) -> Window {
@@ -582,18 +696,26 @@ fn describe(kind: SignalKind, m: &Measurements) -> String {
     if let Some(f) = m.frequency {
         parts.push(frequency_label(f));
     }
-    parts.push(format!("{}–{} V", decimal(f64::from(m.vbase), 2), decimal(f64::from(m.vtop), 2)));
+    parts.push(format!(
+        "{}–{} V",
+        decimal(f64::from(m.vbase), 2),
+        decimal(f64::from(m.vtop), 2)
+    ));
     if matches!(kind, SignalKind::Square | SignalKind::Pwm)
-        && let Some(d) = m.duty_positive {
-            parts.push(format!("duty {} %", decimal(d * 100.0, 0)));
-        }
+        && let Some(d) = m.duty_positive
+    {
+        parts.push(format!("duty {} %", decimal(d * 100.0, 0)));
+    }
     format!("{name} {}", parts.join(", "))
 }
 
 /// Portata più piccola che contiene il segnale con margine del 10 %, altrimenti 5 V.
 fn suggested_range(m: &Measurements, probe: f32) -> f32 {
     let needed = m.vmax.abs().max(m.vmin.abs()) / probe;
-    [0.5f32, 1.0, 2.5, 5.0].into_iter().find(|&r| needed <= 0.9 * r).unwrap_or(5.0)
+    [0.5f32, 1.0, 2.5, 5.0]
+        .into_iter()
+        .find(|&r| needed <= 0.9 * r)
+        .unwrap_or(5.0)
 }
 
 fn format_of(name: FormatName) -> Format {
@@ -618,12 +740,18 @@ pub fn start_recorder(engine: &EngineHandle, p: RecordParams) -> Result<Recorder
         return Err(invalid("max_seconds deve essere positivo"));
     }
     let (path, format) = recording_target(&p.path, p.format)?;
-    let limit = RecordLimit { max_frames: p.max_frames, max_seconds: p.max_seconds };
+    let limit = RecordLimit {
+        max_frames: p.max_frames,
+        max_seconds: p.max_seconds,
+    };
     Recorder::start(engine, &path, format, limit).map_err(record_error)
 }
 
 /// Percorso assoluto del file e formato. Un percorso relativo va in `$HOME/h6022-recordings`.
-pub(crate) fn recording_target(raw: &str, format: Option<FormatName>) -> Result<(PathBuf, Format), ErrorData> {
+pub(crate) fn recording_target(
+    raw: &str,
+    format: Option<FormatName>,
+) -> Result<(PathBuf, Format), ErrorData> {
     if raw.trim().is_empty() {
         return Err(invalid("percorso vuoto"));
     }
@@ -631,15 +759,21 @@ pub(crate) fn recording_target(raw: &str, format: Option<FormatName>) -> Result<
     let explicit = format.map(format_of);
     let format = match (explicit, Format::from_path(&path)) {
         (Some(f), Some(e)) if f != e => {
-            return Err(invalid("l'estensione del percorso non corrisponde al formato"));
+            return Err(invalid(
+                "l'estensione del percorso non corrisponde al formato",
+            ));
         }
         (Some(_), None) if path.extension().is_some() => {
-            return Err(invalid("l'estensione del percorso non corrisponde al formato"));
+            return Err(invalid(
+                "l'estensione del percorso non corrisponde al formato",
+            ));
         }
         (Some(f), _) => f,
         (None, Some(e)) => e,
         (None, None) => {
-            return Err(invalid("formato non riconosciuto: indica format o un'estensione csv, npy o wav"));
+            return Err(invalid(
+                "formato non riconosciuto: indica format o un'estensione csv, npy o wav",
+            ));
         }
     };
     if path.extension().is_none() {
@@ -654,7 +788,9 @@ pub(crate) fn recording_target(raw: &str, format: Option<FormatName>) -> Result<
 
 fn record_error(err: std::io::Error) -> ErrorData {
     match err.kind() {
-        std::io::ErrorKind::AlreadyExists | std::io::ErrorKind::InvalidInput => invalid(err.to_string()),
+        std::io::ErrorKind::AlreadyExists | std::io::ErrorKind::InvalidInput => {
+            invalid(err.to_string())
+        }
         _ => internal(err.to_string()),
     }
 }
@@ -715,7 +851,11 @@ fn config_view(c: &EngineConfig) -> ConfigView {
         trigger_kind: trigger_kind.to_string(),
         trigger_slope,
         trigger_logic: match c.trigger.kind {
-            TriggerKind::Logic { op, conds, other_level } => Some(LogicTrigger {
+            TriggerKind::Logic {
+                op,
+                conds,
+                other_level,
+            } => Some(LogicTrigger {
                 op: match op {
                     LogicOp::And => LogicOpName::And,
                     LogicOp::Or => LogicOpName::Or,
@@ -727,7 +867,12 @@ fn config_view(c: &EngineConfig) -> ConfigView {
             _ => None,
         },
         trigger_sequence: match c.trigger.kind {
-            TriggerKind::Sequence { slope_a, slope_b, other_level, delay } => Some(SequenceTrigger {
+            TriggerKind::Sequence {
+                slope_a,
+                slope_b,
+                other_level,
+                delay,
+            } => Some(SequenceTrigger {
                 slope_a: slope_name(slope_a),
                 slope_b: slope_name(slope_b),
                 other_level_v: other_level,
@@ -753,13 +898,19 @@ fn logic_kind(l: LogicTrigger) -> Result<TriggerKind, ErrorData> {
         return Err(invalid("trigger_logic.other_level_v deve essere finito"));
     }
     if l.ch1 == CondName::Ignore && l.ch2 == CondName::Ignore {
-        return Err(invalid("trigger_logic: serve una condizione su almeno un canale"));
+        return Err(invalid(
+            "trigger_logic: serve una condizione su almeno un canale",
+        ));
     }
     let op = match l.op {
         LogicOpName::And => LogicOp::And,
         LogicOpName::Or => LogicOp::Or,
     };
-    Ok(TriggerKind::Logic { op, conds: [cond(l.ch1), cond(l.ch2)], other_level: l.other_level_v })
+    Ok(TriggerKind::Logic {
+        op,
+        conds: [cond(l.ch1), cond(l.ch2)],
+        other_level: l.other_level_v,
+    })
 }
 
 /// Trigger A → B validato: livello finito, ritardo finito e non negativo.
@@ -768,7 +919,9 @@ fn sequence_kind(q: SequenceTrigger) -> Result<TriggerKind, ErrorData> {
         return Err(invalid("trigger_sequence.other_level_v deve essere finito"));
     }
     if !(q.delay_s.is_finite() && q.delay_s >= 0.0) {
-        return Err(invalid("trigger_sequence.delay_s deve essere finito e non negativo"));
+        return Err(invalid(
+            "trigger_sequence.delay_s deve essere finito e non negativo",
+        ));
     }
     Ok(TriggerKind::Sequence {
         slope_a: slope(q.slope_a),
@@ -853,8 +1006,8 @@ mod tests {
     use std::net::SocketAddr;
     use std::sync::Mutex;
 
-    use h6022_core::{Engine, TriggerConfig};
     use h6022_core::sim::SimulatedSource;
+    use h6022_core::{Engine, TriggerConfig};
 
     use super::*;
 
@@ -868,7 +1021,9 @@ mod tests {
             },
             trigger: TriggerConfig {
                 source: Channel::Ch1,
-                kind: TriggerKind::Edge { slope: Slope::Rising },
+                kind: TriggerKind::Edge {
+                    slope: Slope::Rising,
+                },
                 level: 1.5,
                 hysteresis: 0.1,
                 holdoff: 0.0,
@@ -894,7 +1049,8 @@ mod tests {
     /// Attende il primo frame, così `latest_frame` è popolato.
     fn first_frame(state: &AppState) {
         let rx = state.engine.subscribe();
-        rx.recv_timeout(Duration::from_secs(5)).expect("nessun frame dal motore simulato");
+        rx.recv_timeout(Duration::from_secs(5))
+            .expect("nessun frame dal motore simulato");
     }
 
     fn block_on<F: std::future::Future>(future: F) -> F::Output {
@@ -908,7 +1064,11 @@ mod tests {
     #[test]
     fn set_config_e_get_config_coincidono() {
         let mcp = H6022Mcp::new(state());
-        let patch = ConfigPatch { sample_rate_hz: Some(2e6), range1_v: Some(1.0), ..Default::default() };
+        let patch = ConfigPatch {
+            sample_rate_hz: Some(2e6),
+            range1_v: Some(1.0),
+            ..Default::default()
+        };
         let set = block_on(mcp.set_config(Parameters(patch))).unwrap().0;
         assert_eq!(set.range_v[0], 1.0);
         assert_eq!(set.sample_rate_hz, 2e6);
@@ -919,37 +1079,60 @@ mod tests {
     #[test]
     fn set_config_avvisa_sopra_45_mb_al_secondo() {
         let mcp = H6022Mcp::new(state());
-        let patch = ConfigPatch { sample_rate_hz: Some(24e6), channels: Some(2), ..Default::default() };
+        let patch = ConfigPatch {
+            sample_rate_hz: Some(24e6),
+            channels: Some(2),
+            ..Default::default()
+        };
         let set = block_on(mcp.set_config(Parameters(patch))).unwrap().0;
         assert!(set.warning.is_some());
-        let patch = ConfigPatch { sample_rate_hz: Some(16e6), ..Default::default() };
+        let patch = ConfigPatch {
+            sample_rate_hz: Some(16e6),
+            ..Default::default()
+        };
         let set = block_on(mcp.set_config(Parameters(patch))).unwrap().0;
         assert_eq!(set.warning, None);
     }
 
     fn logic(ch1: CondName, ch2: CondName, other_level_v: f32) -> LogicTrigger {
-        LogicTrigger { op: LogicOpName::And, ch1, ch2, other_level_v }
+        LogicTrigger {
+            op: LogicOpName::And,
+            ch1,
+            ch2,
+            other_level_v,
+        }
     }
 
     fn sequence(delay_s: f64) -> SequenceTrigger {
-        SequenceTrigger { slope_a: SlopeName::Rising, slope_b: SlopeName::Falling, other_level_v: 2.0, delay_s }
+        SequenceTrigger {
+            slope_a: SlopeName::Rising,
+            slope_b: SlopeName::Falling,
+            other_level_v: 2.0,
+            delay_s,
+        }
     }
 
     #[test]
     fn set_config_imposta_trigger_logico_e_sequenza() {
         let mcp = H6022Mcp::new(state());
         let l = logic(CondName::Rising, CondName::High, 2.5);
-        let set = block_on(mcp.set_config(Parameters(ConfigPatch { trigger_logic: Some(l), ..Default::default() })))
-            .unwrap()
-            .0;
+        let set = block_on(mcp.set_config(Parameters(ConfigPatch {
+            trigger_logic: Some(l),
+            ..Default::default()
+        })))
+        .unwrap()
+        .0;
         assert_eq!(set.trigger_kind, "logic");
         assert_eq!(set.trigger_logic, Some(l));
         assert_eq!(set.trigger_sequence, None);
 
         let q = sequence(1e-6);
-        let set = block_on(mcp.set_config(Parameters(ConfigPatch { trigger_sequence: Some(q), ..Default::default() })))
-            .unwrap()
-            .0;
+        let set = block_on(mcp.set_config(Parameters(ConfigPatch {
+            trigger_sequence: Some(q),
+            ..Default::default()
+        })))
+        .unwrap()
+        .0;
         assert_eq!(set.trigger_kind, "sequence");
         assert_eq!(set.trigger_sequence, Some(q));
         assert_eq!(set.trigger_logic, None);
@@ -961,19 +1144,38 @@ mod tests {
         let mcp = H6022Mcp::new(state());
         let prima = block_on(mcp.get_config()).unwrap().0;
         let casi = [
-            ConfigPatch { trigger_logic: Some(logic(CondName::Ignore, CondName::Ignore, 1.0)), ..Default::default() },
-            ConfigPatch { trigger_logic: Some(logic(CondName::High, CondName::Rising, f32::NAN)), ..Default::default() },
-            ConfigPatch { trigger_sequence: Some(sequence(-1e-6)), ..Default::default() },
-            ConfigPatch { trigger_sequence: Some(sequence(f64::INFINITY)), ..Default::default() },
+            ConfigPatch {
+                trigger_logic: Some(logic(CondName::Ignore, CondName::Ignore, 1.0)),
+                ..Default::default()
+            },
+            ConfigPatch {
+                trigger_logic: Some(logic(CondName::High, CondName::Rising, f32::NAN)),
+                ..Default::default()
+            },
+            ConfigPatch {
+                trigger_sequence: Some(sequence(-1e-6)),
+                ..Default::default()
+            },
+            ConfigPatch {
+                trigger_sequence: Some(sequence(f64::INFINITY)),
+                ..Default::default()
+            },
             ConfigPatch {
                 trigger_slope: Some(SlopeName::Rising),
                 trigger_sequence: Some(sequence(0.0)),
                 ..Default::default()
             },
-            ConfigPatch { channels: Some(1), trigger_sequence: Some(sequence(0.0)), ..Default::default() },
+            ConfigPatch {
+                channels: Some(1),
+                trigger_sequence: Some(sequence(0.0)),
+                ..Default::default()
+            },
         ];
         for patch in casi {
-            assert!(block_on(mcp.set_config(Parameters(patch.clone()))).is_err(), "{patch:?}");
+            assert!(
+                block_on(mcp.set_config(Parameters(patch.clone()))).is_err(),
+                "{patch:?}"
+            );
             assert_eq!(block_on(mcp.get_config()).unwrap().0, prima);
         }
     }
@@ -983,7 +1185,9 @@ mod tests {
         let st = state();
         first_frame(&st);
         let mcp = H6022Mcp::new(st);
-        let view = block_on(mcp.snapshot(Parameters(SnapshotParams { points: Some(100) }))).unwrap().0;
+        let view = block_on(mcp.snapshot(Parameters(SnapshotParams { points: Some(100) })))
+            .unwrap()
+            .0;
         assert_eq!(view.points, 100);
         assert_eq!(view.channels[0].min_v.len(), 100);
         assert!(view.t_end_s > view.t_start_s);
@@ -994,7 +1198,12 @@ mod tests {
         let st = state();
         first_frame(&st);
         let mcp = H6022Mcp::new(st);
-        let view = block_on(mcp.measure(Parameters(MeasureParams { frames: Some(2), timeout_s: None }))).unwrap().0;
+        let view = block_on(mcp.measure(Parameters(MeasureParams {
+            frames: Some(2),
+            timeout_s: None,
+        })))
+        .unwrap()
+        .0;
         assert_eq!(view.frames, 2);
         assert_eq!(view.channels[0].channel, 1);
         assert!(view.channels[0].vpp > 2.0);
@@ -1005,7 +1214,9 @@ mod tests {
         let st = state();
         first_frame(&st);
         let mcp = H6022Mcp::new(st);
-        let view = block_on(mcp.analyze_signal(Parameters(AnalyzeParams { channel: 1 }))).unwrap().0;
+        let view = block_on(mcp.analyze_signal(Parameters(AnalyzeParams { channel: 1 })))
+            .unwrap()
+            .0;
         assert_eq!(view.kind, SignalKind::Square);
         assert!(view.summary.contains("kHz"));
     }

@@ -18,7 +18,9 @@ pub fn estimate_bit_period(trace: &LogicTrace) -> Option<f64> {
     let quantum = min as f64 / 20.0;
     let mut counts: BTreeMap<u64, usize> = BTreeMap::new();
     for &d in &durations {
-        *counts.entry((d as f64 / quantum).round() as u64).or_insert(0) += 1;
+        *counts
+            .entry((d as f64 / quantum).round() as u64)
+            .or_insert(0) += 1;
     }
     let mode = counts.values().copied().max()?;
     let threshold = (mode / 4).max(2);
@@ -43,7 +45,10 @@ pub fn decode(trace: &LogicTrace, bit_period_s: Option<f64>, ieee: bool) -> Vec<
     let tol = half / 4.0;
     let t = &trace.transitions;
     // Sincronia: prima coppia di transizioni distanti circa un bit intero.
-    let Some(sync) = t.windows(2).position(|w| (w[1] as f64 - w[0] as f64 - bit).abs() <= tol) else {
+    let Some(sync) = t
+        .windows(2)
+        .position(|w| (w[1] as f64 - w[0] as f64 - bit).abs() <= tol)
+    else {
         return out;
     };
     let at = |p: f64| trace.t0 + p / trace.sample_rate;
@@ -53,7 +58,10 @@ pub fn decode(trace: &LogicTrace, bit_period_s: Option<f64>, ieee: bool) -> Vec<
     let mut expected = t[sync] as f64;
     while expected < trace.len as f64 {
         let idx = t.partition_point(|&x| (x as f64) < expected - tol);
-        let found = t.get(idx).copied().filter(|&x| (x as f64) <= expected + tol);
+        let found = t
+            .get(idx)
+            .copied()
+            .filter(|&x| (x as f64) <= expected + tol);
         match found {
             Some(x) => {
                 // Il livello dopo la transizione dice il valore del bit.
@@ -71,25 +79,43 @@ pub fn decode(trace: &LogicTrace, bit_period_s: Option<f64>, ieee: bool) -> Vec<
     }
 
     for &(s, e, v) in &bits {
-        let ann = Annotation::new(at(s), at(e), "bit", match v {
-            Some(true) => "1",
-            Some(false) => "0",
-            None => "?",
-        });
+        let ann = Annotation::new(
+            at(s),
+            at(e),
+            "bit",
+            match v {
+                Some(true) => "1",
+                Some(false) => "0",
+                None => "?",
+            },
+        );
         out.push(match v {
             Some(b) => ann.with_value(u64::from(b)),
             None => ann,
         });
         if v.is_none() {
-            out.push(Annotation::new(at(s), at(e), "error", "transizione a metà bit mancante").as_error());
+            out.push(
+                Annotation::new(at(s), at(e), "error", "transizione a metà bit mancante")
+                    .as_error(),
+            );
         }
     }
 
     for chunk in bits.as_chunks::<8>().0 {
         let values: Option<Vec<bool>> = chunk.iter().map(|c| c.2).collect();
         if let Some(values) = values {
-            let v = values.iter().fold(0u64, |acc, &b| (acc << 1) | u64::from(b));
-            out.push(Annotation::new(at(chunk[0].0), at(chunk[7].1), "data", format!("0x{:02X}", v)).with_value(v));
+            let v = values
+                .iter()
+                .fold(0u64, |acc, &b| (acc << 1) | u64::from(b));
+            out.push(
+                Annotation::new(
+                    at(chunk[0].0),
+                    at(chunk[7].1),
+                    "data",
+                    format!("0x{:02X}", v),
+                )
+                .with_value(v),
+            );
         }
     }
 
@@ -132,7 +158,10 @@ mod tests {
     }
 
     fn data(out: &[Annotation]) -> Vec<&str> {
-        out.iter().filter(|a| a.kind == "data").map(|a| a.text.as_str()).collect()
+        out.iter()
+            .filter(|a| a.kind == "data")
+            .map(|a| a.text.as_str())
+            .collect()
     }
 
     #[test]

@@ -34,7 +34,12 @@ pub struct Recorder {
 
 impl Recorder {
     /// Crea il file, si iscrive al motore e scrive ogni frame in un thread proprio.
-    pub fn start(engine: &EngineHandle, path: &Path, format: Format, limit: RecordLimit) -> io::Result<Recorder> {
+    pub fn start(
+        engine: &EngineHandle,
+        path: &Path,
+        format: Format,
+        limit: RecordLimit,
+    ) -> io::Result<Recorder> {
         let writer = create(path, format)?;
         let frames = engine.subscribe();
         let progress = Arc::new(Mutex::new(Progress {
@@ -70,10 +75,13 @@ impl Recorder {
     /// Ferma il thread, completa il file e restituisce il riepilogo.
     pub fn stop(mut self) -> io::Result<RecordSummary> {
         self.stop.store(true, Ordering::SeqCst);
-        let handle = self.thread.take().expect("il thread è presente fino a stop");
-        let writer = handle
-            .join()
-            .map_err(|_| io::Error::other("il thread di registrazione è terminato in modo anomalo"))?;
+        let handle = self
+            .thread
+            .take()
+            .expect("il thread è presente fino a stop");
+        let writer = handle.join().map_err(|_| {
+            io::Error::other("il thread di registrazione è terminato in modo anomalo")
+        })?;
         let summary = writer.finish();
         let error = lock(&self.progress).error.clone();
         match error {
@@ -105,7 +113,10 @@ fn run(
         if limit.max_frames.is_some_and(|max| written >= max) {
             break;
         }
-        if limit.max_seconds.is_some_and(|max| started.elapsed().as_secs_f64() >= max) {
+        if limit
+            .max_seconds
+            .is_some_and(|max| started.elapsed().as_secs_f64() >= max)
+        {
             break;
         }
         match frames.recv_timeout(POLL) {
@@ -151,7 +162,10 @@ mod tests {
         let recorder = Recorder::start(&engine, &path, Format::Csv, limit).unwrap();
         let deadline = Instant::now() + Duration::from_secs(10);
         while recorder.status().running {
-            assert!(Instant::now() < deadline, "la registrazione non si è fermata al limite");
+            assert!(
+                Instant::now() < deadline,
+                "la registrazione non si è fermata al limite"
+            );
             thread::sleep(Duration::from_millis(10));
         }
         assert_eq!(recorder.status().frames, 3);

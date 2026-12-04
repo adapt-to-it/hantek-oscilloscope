@@ -125,7 +125,12 @@ impl SampleRate {
 
 impl VoltageRange {
     pub fn all() -> [VoltageRange; 4] {
-        [VoltageRange::V5, VoltageRange::V2_5, VoltageRange::V1, VoltageRange::V0_5]
+        [
+            VoltageRange::V5,
+            VoltageRange::V2_5,
+            VoltageRange::V1,
+            VoltageRange::V0_5,
+        ]
     }
 
     /// Codice inviato al firmware (1, 2, 5, 10).
@@ -187,8 +192,14 @@ mod tests {
 
     #[test]
     fn bytes_per_second_scales_with_channels() {
-        assert_eq!(SampleRate(48).bytes_per_second(ChannelMode::Single), 48_000_000);
-        assert_eq!(SampleRate(48).bytes_per_second(ChannelMode::Dual), 96_000_000);
+        assert_eq!(
+            SampleRate(48).bytes_per_second(ChannelMode::Single),
+            48_000_000
+        );
+        assert_eq!(
+            SampleRate(48).bytes_per_second(ChannelMode::Dual),
+            96_000_000
+        );
     }
 
     #[test]

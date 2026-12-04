@@ -20,18 +20,35 @@ pub struct Match {
 /// lunghezza del campione, in ordine di tempo, al più `max_matches`.
 /// Le due forme d'onda devono avere la stessa frequenza; altrimenti, o con campione vuoto
 /// o più lungo della registrazione, restituisce un vettore vuoto.
-pub fn find(haystack: &Waveform, template: &Waveform, min_score: f32, max_matches: usize) -> Vec<Match> {
+pub fn find(
+    haystack: &Waveform,
+    template: &Waveform,
+    min_score: f32,
+    max_matches: usize,
+) -> Vec<Match> {
     let n = template.samples.len();
     let big_n = haystack.samples.len();
-    if n == 0 || n > big_n || max_matches == 0 || !same_rate(haystack.sample_rate, template.sample_rate) {
+    if n == 0
+        || n > big_n
+        || max_matches == 0
+        || !same_rate(haystack.sample_rate, template.sample_rate)
+    {
         return Vec::new();
     }
 
     // Template centrato: Σx·t − n·mx·mt = Σx·(t − mt), perché Σ(t − mt) = 0.
     let t_mean = template.samples.iter().map(|&v| v as f64).sum::<f64>() / n as f64;
-    let t_c: Vec<f64> = template.samples.iter().map(|&v| v as f64 - t_mean).collect();
+    let t_c: Vec<f64> = template
+        .samples
+        .iter()
+        .map(|&v| v as f64 - t_mean)
+        .collect();
     let stt: f64 = t_c.iter().map(|d| d * d).sum();
-    let t_energy: f64 = template.samples.iter().map(|&v| (v as f64) * (v as f64)).sum();
+    let t_energy: f64 = template
+        .samples
+        .iter()
+        .map(|&v| (v as f64) * (v as f64))
+        .sum();
     if stt <= FLAT_REL * t_energy {
         return Vec::new();
     }
@@ -155,22 +172,42 @@ mod tests {
                 hay[s + j] += v;
             }
         }
-        let haystack = Waveform { samples: hay, sample_rate: SR, t0: 0.0 };
-        let template = Waveform { samples: p, sample_rate: SR, t0: 0.0 };
+        let haystack = Waveform {
+            samples: hay,
+            sample_rate: SR,
+            t0: 0.0,
+        };
+        let template = Waveform {
+            samples: p,
+            sample_rate: SR,
+            t0: 0.0,
+        };
 
         // Con 20 campioni il rumore da solo arriva a score ~0,7: la soglia sta sopra.
         let found = find(&haystack, &template, 0.9, 10);
         assert_eq!(found.len(), 3, "trovati {found:?}");
         for (m, &s) in found.iter().zip(&starts) {
-            assert!(m.index.abs_diff(s) <= 1, "indice {} atteso vicino a {s}", m.index);
+            assert!(
+                m.index.abs_diff(s) <= 1,
+                "indice {} atteso vicino a {s}",
+                m.index
+            );
             assert!(m.score > 0.9, "score {}", m.score);
         }
     }
 
     #[test]
     fn template_piu_lungo_della_registrazione_da_vuoto() {
-        let haystack = Waveform { samples: vec![0.0, 1.0, 0.0, 1.0], sample_rate: SR, t0: 0.0 };
-        let template = Waveform { samples: pulse(), sample_rate: SR, t0: 0.0 };
+        let haystack = Waveform {
+            samples: vec![0.0, 1.0, 0.0, 1.0],
+            sample_rate: SR,
+            t0: 0.0,
+        };
+        let template = Waveform {
+            samples: pulse(),
+            sample_rate: SR,
+            t0: 0.0,
+        };
         assert!(find(&haystack, &template, 0.5, 10).is_empty());
     }
 }

@@ -82,7 +82,10 @@ fn quantum(s: &[f32]) -> f32 {
     if sorted.len() < 3 {
         return 0.0;
     }
-    sorted.windows(2).map(|w| w[1] - w[0]).fold(f32::INFINITY, f32::min)
+    sorted
+        .windows(2)
+        .map(|w| w[1] - w[0])
+        .fold(f32::INFINITY, f32::min)
 }
 
 pub fn measure(wave: &Waveform) -> Measurements {
@@ -111,7 +114,11 @@ pub fn measure_with_rising(wave: &Waveform) -> (Measurements, Vec<f64>) {
     let vamp = vtop - vbase;
     // Un'ampiezza di pochi passi dell'ADC è rumore di quantizzazione: niente fronti né tempi.
     let is_signal = vamp > 0.0 && vamp >= MIN_SIGNAL_STEPS * quantum(s);
-    let edges = if is_signal { crossings(s, vtop, vbase) } else { Vec::new() };
+    let edges = if is_signal {
+        crossings(s, vtop, vbase)
+    } else {
+        Vec::new()
+    };
 
     let mut m = Measurements {
         vmax,
@@ -134,7 +141,11 @@ pub fn measure_with_rising(wave: &Waveform) -> (Measurements, Vec<f64>) {
     let rising = if !is_timed(wave) {
         Vec::new()
     } else if is_signal {
-        edges.iter().filter(|e| e.rising).map(|e| seconds(wave, e.t)).collect()
+        edges
+            .iter()
+            .filter(|e| e.rising)
+            .map(|e| seconds(wave, e.t))
+            .collect()
     } else {
         // Senza segnale `edges` è vuoto, ma `rising_times` conta comunque i passaggi sulla soglia.
         rising_times(wave)
@@ -161,7 +172,10 @@ pub fn measure_with_rising(wave: &Waveform) -> (Measurements, Vec<f64>) {
         m.pulse_width_positive = pos;
         m.pulse_width_negative = neg;
 
-        let (lo, hi) = (vbase as f64 + 0.1 * vamp as f64, vbase as f64 + 0.9 * vamp as f64);
+        let (lo, hi) = (
+            vbase as f64 + 0.1 * vamp as f64,
+            vbase as f64 + 0.9 * vamp as f64,
+        );
         let (mut rise_sum, mut rise_n) = (0.0f64, 0usize);
         let (mut fall_sum, mut fall_n) = (0.0f64, 0usize);
         for e in &edges {
@@ -256,9 +270,10 @@ fn rising_times(wave: &Waveform) -> Vec<f64> {
 }
 
 fn min_max(s: &[f32]) -> (f32, f32) {
-    s.iter().fold((f32::INFINITY, f32::NEG_INFINITY), |(lo, hi), &v| {
-        (lo.min(v), hi.max(v))
-    })
+    s.iter()
+        .fold((f32::INFINITY, f32::NEG_INFINITY), |(lo, hi), &v| {
+            (lo.min(v), hi.max(v))
+        })
 }
 
 /// Livelli alto e basso: moda della metà superiore e inferiore dell'istogramma a 256 bin.
@@ -276,9 +291,10 @@ fn levels(s: &[f32], vmin: f32, vmax: f32) -> (f32, f32) {
     }
     let half = BINS / 2;
     let mode = |range: std::ops::Range<usize>| {
-        range
-            .clone()
-            .fold(range.start, |best, i| if hist[i] > hist[best] { i } else { best })
+        range.clone().fold(
+            range.start,
+            |best, i| if hist[i] > hist[best] { i } else { best },
+        )
     };
     let center = |i: usize| vmin + (i as f32 + 0.5) * vpp / BINS as f32;
     let top = center(mode(half..BINS));
@@ -303,22 +319,32 @@ fn crossings(s: &[f32], vtop: f32, vbase: f32) -> Vec<Edge> {
         let c = s[i] as f64;
         if high {
             if p >= mid && c < mid {
-                pending = Some(Edge { rising: false, base: i - 1, t: (i - 1) as f64 + (mid - p) / (c - p) });
+                pending = Some(Edge {
+                    rising: false,
+                    base: i - 1,
+                    t: (i - 1) as f64 + (mid - p) / (c - p),
+                });
             }
             if c <= mid - hyst
-                && let Some(e) = pending.take() {
-                    out.push(e);
-                    high = false;
-                }
+                && let Some(e) = pending.take()
+            {
+                out.push(e);
+                high = false;
+            }
         } else {
             if p <= mid && c > mid {
-                pending = Some(Edge { rising: true, base: i - 1, t: (i - 1) as f64 + (mid - p) / (c - p) });
+                pending = Some(Edge {
+                    rising: true,
+                    base: i - 1,
+                    t: (i - 1) as f64 + (mid - p) / (c - p),
+                });
             }
             if c >= mid + hyst
-                && let Some(e) = pending.take() {
-                    out.push(e);
-                    high = true;
-                }
+                && let Some(e) = pending.take()
+            {
+                out.push(e);
+                high = true;
+            }
         }
     }
     out
@@ -424,8 +450,16 @@ mod tests {
     #[test]
     fn sinusoide_vrms_e_componente_alternata() {
         let m = measure(&sinusoide(100_000, 1_000.0, 1_000_000.0, 0.0, 1.0));
-        assert!((m.vrms - std::f32::consts::FRAC_1_SQRT_2).abs() < 0.005, "vrms {}", m.vrms);
-        assert!((m.vac_rms - std::f32::consts::FRAC_1_SQRT_2).abs() < 0.005, "vac_rms {}", m.vac_rms);
+        assert!(
+            (m.vrms - std::f32::consts::FRAC_1_SQRT_2).abs() < 0.005,
+            "vrms {}",
+            m.vrms
+        );
+        assert!(
+            (m.vac_rms - std::f32::consts::FRAC_1_SQRT_2).abs() < 0.005,
+            "vac_rms {}",
+            m.vac_rms
+        );
         assert!(m.vmean.abs() < 0.001, "vmean {}", m.vmean);
     }
 

@@ -43,15 +43,30 @@ pub fn decode_nec(trace: &LogicTrace) -> Vec<Annotation> {
                 }
                 Err(j) => {
                     out.push(
-                        Annotation::new(trace.time(s0), trace.time(e1), "error", "NEC: temporizzazione non valida")
-                            .as_error(),
+                        Annotation::new(
+                            trace.time(s0),
+                            trace.time(e1),
+                            "error",
+                            "NEC: temporizzazione non valida",
+                        )
+                        .as_error(),
                     );
                     i = j;
                 }
             }
         } else if near(pausa, 2250.0) {
-            out.push(Annotation::new(trace.time(s0), trace.time(e1), "start", "NEC ripetizione"));
-            out.push(Annotation::new(trace.time(s0), trace.time(e1), "command", "repeat"));
+            out.push(Annotation::new(
+                trace.time(s0),
+                trace.time(e1),
+                "start",
+                "NEC ripetizione",
+            ));
+            out.push(Annotation::new(
+                trace.time(s0),
+                trace.time(e1),
+                "command",
+                "repeat",
+            ));
             i += 2;
         } else {
             i += 1;
@@ -86,10 +101,19 @@ fn read_nec_bits(trace: &LogicTrace, runs: &[Run], from: usize) -> Result<[u8; 4
 
 /// Tempi `(inizio, fine)` in secondi dei bit `a..=b` di un frame che inizia a `from`.
 fn bits_span(trace: &LogicTrace, runs: &[Run], from: usize, a: usize, b: usize) -> (f64, f64) {
-    (trace.time(runs[from + 2 * a].0), trace.time(runs[from + 2 * b + 1].1))
+    (
+        trace.time(runs[from + 2 * a].0),
+        trace.time(runs[from + 2 * b + 1].1),
+    )
 }
 
-fn push_nec_frame(trace: &LogicTrace, runs: &[Run], lead: usize, bytes: [u8; 4], out: &mut Vec<Annotation>) {
+fn push_nec_frame(
+    trace: &LogicTrace,
+    runs: &[Run],
+    lead: usize,
+    bytes: [u8; 4],
+    out: &mut Vec<Annotation>,
+) {
     let from = lead + 2;
     let [addr, addr_neg, cmd, cmd_neg] = bytes;
     out.push(Annotation::new(
@@ -99,7 +123,8 @@ fn push_nec_frame(trace: &LogicTrace, runs: &[Run], lead: usize, bytes: [u8; 4],
         "NEC",
     ));
     let (s, e) = bits_span(trace, runs, from, 0, 15);
-    let mut a = Annotation::new(s, e, "address", format!("0x{addr:02X}")).with_value(u64::from(addr));
+    let mut a =
+        Annotation::new(s, e, "address", format!("0x{addr:02X}")).with_value(u64::from(addr));
     if addr_neg != !addr {
         a = a.as_error();
     }
@@ -123,7 +148,11 @@ pub fn decode_rc5(trace: &LogicTrace) -> Vec<Annotation> {
         let t0 = trace.transitions[k];
         // Il primo fronte di un frame cade a metà del bit di start (logico 1, basso→alto):
         // il ricevitore scende, quindi dopo il fronte il livello è basso.
-        let frame = if trace.level_at(t0) { None } else { read_rc5_bits(trace, t0, half, tol) };
+        let frame = if trace.level_at(t0) {
+            None
+        } else {
+            read_rc5_bits(trace, t0, half, tol)
+        };
         match frame {
             Some((bits, end)) => {
                 push_rc5_frame(trace, t0, half, &bits, &mut out);
@@ -154,12 +183,27 @@ fn read_rc5_bits(trace: &LogicTrace, t0: usize, half: f64, tol: f64) -> Option<(
     Some((bits, last_mid + tol))
 }
 
-fn push_rc5_frame(trace: &LogicTrace, t0: usize, half: f64, bits: &[u8; 14], out: &mut Vec<Annotation>) {
+fn push_rc5_frame(
+    trace: &LogicTrace,
+    t0: usize,
+    half: f64,
+    bits: &[u8; 14],
+    out: &mut Vec<Annotation>,
+) {
     let base = t0 as f64;
     // Bit n centrato su base + 2n·half: lo span di a..=b va da metà bit a a metà bit b.
     let at = |x: f64| trace.t0 + x / trace.sample_rate;
-    let span = |a: usize, b: usize| (at(base + 2.0 * a as f64 * half - half), at(base + 2.0 * b as f64 * half + half));
-    let value = |a: usize, b: usize| bits[a..=b].iter().fold(0u64, |v, &x| (v << 1) | u64::from(x));
+    let span = |a: usize, b: usize| {
+        (
+            at(base + 2.0 * a as f64 * half - half),
+            at(base + 2.0 * b as f64 * half + half),
+        )
+    };
+    let value = |a: usize, b: usize| {
+        bits[a..=b]
+            .iter()
+            .fold(0u64, |v, &x| (v << 1) | u64::from(x))
+    };
 
     let (s, e) = span(0, 1);
     out.push(Annotation::new(s, e, "start", "RC5 start"));

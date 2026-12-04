@@ -93,10 +93,22 @@ mod tests {
         let path = dir.join("rec.wav");
         let mut writer = crate::create(&path, Format::Wav).unwrap();
         writer
-            .write_frame(&frame(0, 1000.0, 0.0, vec![0.1, 0.2, 0.3], Some(vec![-1.0, -2.0, -3.0])))
+            .write_frame(&frame(
+                0,
+                1000.0,
+                0.0,
+                vec![0.1, 0.2, 0.3],
+                Some(vec![-1.0, -2.0, -3.0]),
+            ))
             .unwrap();
         writer
-            .write_frame(&frame(1, 1000.0, 0.0, vec![0.4, 0.5, 0.6], Some(vec![-4.0, -5.0, -6.0])))
+            .write_frame(&frame(
+                1,
+                1000.0,
+                0.0,
+                vec![0.4, 0.5, 0.6],
+                Some(vec![-4.0, -5.0, -6.0]),
+            ))
             .unwrap();
         let summary = writer.finish().unwrap();
         assert_eq!(summary.samples_per_channel, 6);
@@ -109,10 +121,17 @@ mod tests {
         assert_eq!(u16::from_le_bytes(bytes[22..24].try_into().unwrap()), 2);
         assert_eq!(u32::from_le_bytes(bytes[24..28].try_into().unwrap()), 1000);
         assert_eq!(u32::from_le_bytes(bytes[40..44].try_into().unwrap()), 48);
-        let data: Vec<f32> = bytes[44..].as_chunks::<4>().0.iter().map(|c| f32::from_le_bytes(*c)).collect();
+        let data: Vec<f32> = bytes[44..]
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|c| f32::from_le_bytes(*c))
+            .collect();
         assert_eq!(
             data,
-            vec![0.1, -1.0, 0.2, -2.0, 0.3, -3.0, 0.4, -4.0, 0.5, -5.0, 0.6, -6.0]
+            vec![
+                0.1, -1.0, 0.2, -2.0, 0.3, -3.0, 0.4, -4.0, 0.5, -5.0, 0.6, -6.0
+            ]
         );
         std::fs::remove_dir_all(&dir).unwrap();
     }

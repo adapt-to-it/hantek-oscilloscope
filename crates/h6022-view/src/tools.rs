@@ -62,7 +62,11 @@ impl Default for ToolSettings {
     fn default() -> Self {
         ToolSettings {
             math: MathOp::Off,
-            filter: FilterSettings { channel: 0, kind: FilterType::None, cutoff_hz: 10e3 },
+            filter: FilterSettings {
+                channel: 0,
+                kind: FilterType::None,
+                cutoff_hz: 10e3,
+            },
         }
     }
 }
@@ -94,7 +98,12 @@ pub fn filtered(frame: &Frame, filter: &FilterSettings) -> Frame {
     let mut out = frame.clone();
     match filter.channel {
         0 => out.ch1 = apply(&frame.ch1, kind, filter.cutoff_hz, FILTER_Q),
-        1 => out.ch2 = frame.ch2.as_ref().map(|ch2| apply(ch2, kind, filter.cutoff_hz, FILTER_Q)),
+        1 => {
+            out.ch2 = frame
+                .ch2
+                .as_ref()
+                .map(|ch2| apply(ch2, kind, filter.cutoff_hz, FILTER_Q))
+        }
         _ => {}
     }
     out
@@ -203,7 +212,11 @@ mod tests {
     #[test]
     fn canale_assente_lascia_il_frame_invariato() {
         let f = frame(onda(vec![0.0, 1.0, 0.0, -1.0], 1000.0), None);
-        let filtro = FilterSettings { channel: 1, kind: FilterType::LowPass, cutoff_hz: 1_000.0 };
+        let filtro = FilterSettings {
+            channel: 1,
+            kind: FilterType::LowPass,
+            cutoff_hz: 1_000.0,
+        };
         assert_eq!(filtered(&f, &filtro), f);
     }
 
@@ -214,7 +227,11 @@ mod tests {
             .map(|i| (2.0 * std::f64::consts::PI * 50_000.0 * i as f64 / fs).sin() as f32)
             .collect();
         let f = frame(onda(samples.clone(), fs), None);
-        let filtro = FilterSettings { channel: 0, kind: FilterType::LowPass, cutoff_hz: 1_000.0 };
+        let filtro = FilterSettings {
+            channel: 0,
+            kind: FilterType::LowPass,
+            cutoff_hz: 1_000.0,
+        };
         let out = filtered(&f, &filtro);
         // Salta il transitorio.
         let skip = 5_000;
@@ -227,10 +244,16 @@ mod tests {
         let mut s = ToolSettings::default();
         assert!(s.validate().is_ok());
         s.filter.channel = 2;
-        assert_eq!(s.validate(), Err("canale del filtro non valido".to_string()));
+        assert_eq!(
+            s.validate(),
+            Err("canale del filtro non valido".to_string())
+        );
         s.filter.channel = 0;
         s.filter.cutoff_hz = 5.0;
-        assert_eq!(s.validate(), Err("frequenza di taglio fuori intervallo (10 Hz – 10 MHz)".to_string()));
+        assert_eq!(
+            s.validate(),
+            Err("frequenza di taglio fuori intervallo (10 Hz – 10 MHz)".to_string())
+        );
         s.filter.cutoff_hz = f64::NAN;
         assert!(s.validate().is_err());
     }

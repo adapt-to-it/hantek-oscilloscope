@@ -90,7 +90,10 @@ impl Trigger {
             }
             return out;
         }
-        if matches!(self.config.kind, TriggerKind::Logic { .. } | TriggerKind::Sequence { .. }) {
+        if matches!(
+            self.config.kind,
+            TriggerKind::Logic { .. } | TriggerKind::Sequence { .. }
+        ) {
             // Come il pattern: servono entrambi i canali.
             let (a, b) = match self.config.source {
                 Channel::Ch1 => (ch1, ch2),
@@ -112,9 +115,10 @@ impl Trigger {
             let half = self.config.hysteresis.max(0.0) / 2.0;
             for (i, &v) in src.iter().enumerate() {
                 if let Some(ev) = self.state.crossing.step(v, level, half)
-                    && slope_matches(slope, ev) {
-                        self.emit(first_sample + i as u64, &mut out);
-                    }
+                    && slope_matches(slope, ev)
+                {
+                    self.emit(first_sample + i as u64, &mut out);
+                }
             }
             return out;
         }
@@ -139,11 +143,15 @@ impl Trigger {
         match self.config.kind {
             TriggerKind::Edge { slope } => {
                 if let Some(ev) = self.state.crossing.step(v, level, half)
-                    && slope_matches(slope, ev) {
-                        self.emit(idx, out);
-                    }
+                    && slope_matches(slope, ev)
+                {
+                    self.emit(idx, out);
+                }
             }
-            TriggerKind::PulseWidth { polarity, condition } => {
+            TriggerKind::PulseWidth {
+                polarity,
+                condition,
+            } => {
                 if let Some(ev) = self.state.crossing.step(v, level, half) {
                     let (start, end) = match polarity {
                         Polarity::Positive => (Slope::Rising, Slope::Falling),
@@ -152,15 +160,20 @@ impl Trigger {
                     if ev == start {
                         self.state.pulse_start = Some(idx);
                     } else if ev == end
-                        && let Some(s) = self.state.pulse_start.take() {
-                            let width = (idx - s) as f64 / self.sample_rate;
-                            if width_ok(condition, width) {
-                                self.emit(idx, out);
-                            }
+                        && let Some(s) = self.state.pulse_start.take()
+                    {
+                        let width = (idx - s) as f64 / self.sample_rate;
+                        if width_ok(condition, width) {
+                            self.emit(idx, out);
                         }
+                    }
                 }
             }
-            TriggerKind::Runt { polarity, low, high } => {
+            TriggerKind::Runt {
+                polarity,
+                low,
+                high,
+            } => {
                 let (start, reach, end) = match polarity {
                     Polarity::Positive => (v > low, v >= high, v < low),
                     Polarity::Negative => (v < high, v <= low, v > high),
@@ -208,12 +221,15 @@ impl Trigger {
                     self.emit(idx, out);
                 }
                 if let Some(ev) = ev
-                    && slope_matches(slope, ev) {
-                        self.state.last_edge = Some(idx);
-                        self.state.timeout_fired = false;
-                    }
+                    && slope_matches(slope, ev)
+                {
+                    self.state.last_edge = Some(idx);
+                    self.state.timeout_fired = false;
+                }
             }
-            TriggerKind::Pattern { .. } | TriggerKind::Logic { .. } | TriggerKind::Sequence { .. } => {}
+            TriggerKind::Pattern { .. }
+            | TriggerKind::Logic { .. }
+            | TriggerKind::Sequence { .. } => {}
         }
     }
 
@@ -222,7 +238,11 @@ impl Trigger {
         let level = self.config.level;
         let half = self.config.hysteresis.max(0.0) / 2.0;
         match self.config.kind {
-            TriggerKind::Logic { op, conds, other_level } => {
+            TriggerKind::Logic {
+                op,
+                conds,
+                other_level,
+            } => {
                 let edge_a = self.state.crossing.step(a, level, half);
                 let edge_b = self.state.crossing_other.step(b, other_level, half);
                 let source = match self.config.source {
@@ -236,14 +256,21 @@ impl Trigger {
                     LogicOp::Or => ca || cb,
                 };
                 // Un fronte richiesto riarma anche se la combinazione era già vera.
-                let edge_fired = (ca && edge_a.is_some() && matches!(conds[source], LogicCond::Edge(_)))
+                let edge_fired = (ca
+                    && edge_a.is_some()
+                    && matches!(conds[source], LogicCond::Edge(_)))
                     || (cb && edge_b.is_some() && matches!(conds[1 - source], LogicCond::Edge(_)));
                 let was = self.state.prev_match.replace(matched);
                 if matched && (was == Some(false) || edge_fired) {
                     self.emit(idx, out);
                 }
             }
-            TriggerKind::Sequence { slope_a, slope_b, other_level, delay } => {
+            TriggerKind::Sequence {
+                slope_a,
+                slope_b,
+                other_level,
+                delay,
+            } => {
                 let edge_a = self.state.crossing.step(a, level, half);
                 let edge_b = self.state.crossing_other.step(b, other_level, half);
                 if let Some(start) = self.state.armed_at
@@ -279,9 +306,10 @@ impl Trigger {
     /// Emette `idx` se l'holdoff dall'ultimo trigger è scaduto.
     fn emit(&mut self, idx: u64, out: &mut Vec<u64>) {
         if let Some(last) = self.state.last_trigger
-            && idx < last + self.holdoff_samples {
-                return;
-            }
+            && idx < last + self.holdoff_samples
+        {
+            return;
+        }
         self.state.last_trigger = Some(idx);
         out.push(idx);
     }
@@ -327,7 +355,13 @@ mod tests {
 
     const SR: f64 = 1000.0; // un campione = 1 ms
 
-    fn cfg(source: Channel, kind: TriggerKind, level: f32, hysteresis: f32, holdoff: f64) -> TriggerConfig {
+    fn cfg(
+        source: Channel,
+        kind: TriggerKind,
+        level: f32,
+        hysteresis: f32,
+        holdoff: f64,
+    ) -> TriggerConfig {
         TriggerConfig {
             source,
             kind,
@@ -339,7 +373,13 @@ mod tests {
 
     fn edge(slope: Slope, level: f32, hysteresis: f32, holdoff: f64) -> Trigger {
         Trigger::new(
-            cfg(Channel::Ch1, TriggerKind::Edge { slope }, level, hysteresis, holdoff),
+            cfg(
+                Channel::Ch1,
+                TriggerKind::Edge { slope },
+                level,
+                hysteresis,
+                holdoff,
+            ),
             SR,
         )
     }
@@ -370,7 +410,10 @@ mod tests {
     fn edge_hysteresis_ignores_noise_around_level() {
         // Isteresi 0.4: il fronte di salita si arma solo sotto -0.2.
         let mut t = edge(Slope::Rising, 0.0, 0.4, 0.0);
-        assert_eq!(run(&mut t, &[0.05, -0.1, 0.05, -0.1, 0.05]), Vec::<u64>::new());
+        assert_eq!(
+            run(&mut t, &[0.05, -0.1, 0.05, -0.1, 0.05]),
+            Vec::<u64>::new()
+        );
         assert_eq!(t.feed(&[-0.3, 0.05], &[], 5), vec![6]);
     }
 
@@ -385,7 +428,15 @@ mod tests {
     #[test]
     fn edge_on_ch2_without_ch2_never_fires() {
         let mut t = Trigger::new(
-            cfg(Channel::Ch2, TriggerKind::Edge { slope: Slope::Rising }, 0.5, 0.0, 0.0),
+            cfg(
+                Channel::Ch2,
+                TriggerKind::Edge {
+                    slope: Slope::Rising,
+                },
+                0.5,
+                0.0,
+                0.0,
+            ),
             SR,
         );
         assert_eq!(t.feed(&[0.0, 1.0], &[], 0), Vec::<u64>::new());
@@ -400,20 +451,44 @@ mod tests {
         };
         let mut t = Trigger::new(cfg(Channel::Ch1, kind, 0.5, 0.0, 0.0), SR);
         // Impulso da 3 ms, inizio al campione 2, fine al 5.
-        assert_eq!(run(&mut t, &[0.0, 0.0, 1.0, 1.0, 1.0, 0.0, 0.0, 0.0]), vec![5]);
+        assert_eq!(
+            run(&mut t, &[0.0, 0.0, 1.0, 1.0, 1.0, 0.0, 0.0, 0.0]),
+            vec![5]
+        );
 
         // Impulso da 5 ms: fuori da Within(0.002, 0.004) ma dentro Outside, quindi scatta.
         let mut t = Trigger::new(
-            cfg(Channel::Ch1, TriggerKind::PulseWidth { polarity: Polarity::Positive, condition: WidthCondition::Outside(0.002, 0.004) }, 0.5, 0.0, 0.0),
+            cfg(
+                Channel::Ch1,
+                TriggerKind::PulseWidth {
+                    polarity: Polarity::Positive,
+                    condition: WidthCondition::Outside(0.002, 0.004),
+                },
+                0.5,
+                0.0,
+                0.0,
+            ),
             SR,
         );
         assert_eq!(run(&mut t, &[0.0, 1.0, 1.0, 1.0, 1.0, 1.0, 0.0]), vec![6]);
 
         let mut t = Trigger::new(
-            cfg(Channel::Ch1, TriggerKind::PulseWidth { polarity: Polarity::Positive, condition: WidthCondition::LessThan(0.003) }, 0.5, 0.0, 0.0),
+            cfg(
+                Channel::Ch1,
+                TriggerKind::PulseWidth {
+                    polarity: Polarity::Positive,
+                    condition: WidthCondition::LessThan(0.003),
+                },
+                0.5,
+                0.0,
+                0.0,
+            ),
             SR,
         );
-        assert_eq!(run(&mut t, &[0.0, 1.0, 1.0, 1.0, 1.0, 1.0, 0.0]), Vec::<u64>::new());
+        assert_eq!(
+            run(&mut t, &[0.0, 1.0, 1.0, 1.0, 1.0, 1.0, 0.0]),
+            Vec::<u64>::new()
+        );
     }
 
     #[test]
@@ -440,7 +515,11 @@ mod tests {
 
     #[test]
     fn runt_positive_fires_when_pulse_returns_below_low() {
-        let kind = TriggerKind::Runt { polarity: Polarity::Positive, low: 0.3, high: 0.8 };
+        let kind = TriggerKind::Runt {
+            polarity: Polarity::Positive,
+            low: 0.3,
+            high: 0.8,
+        };
         let mut t = Trigger::new(cfg(Channel::Ch1, kind, 0.0, 0.0, 0.0), SR);
         // Primo impulso non arriva a high (rientro a 2), secondo lo supera (nessun trigger).
         assert_eq!(run(&mut t, &[0.0, 0.5, 0.2, 0.0, 0.5, 0.9, 0.2]), vec![2]);
@@ -448,7 +527,11 @@ mod tests {
 
     #[test]
     fn runt_negative_fires_when_dip_returns_above_high() {
-        let kind = TriggerKind::Runt { polarity: Polarity::Negative, low: 0.2, high: 0.7 };
+        let kind = TriggerKind::Runt {
+            polarity: Polarity::Negative,
+            low: 0.2,
+            high: 0.7,
+        };
         let mut t = Trigger::new(cfg(Channel::Ch1, kind, 0.0, 0.0, 0.0), SR);
         // Primo dip non arriva a low (rientro a 2), secondo lo supera (nessun trigger).
         assert_eq!(run(&mut t, &[1.0, 0.5, 0.8, 1.0, 0.5, 0.1, 0.8]), vec![2]);
@@ -457,7 +540,11 @@ mod tests {
     #[test]
     fn window_enter_and_exit() {
         let samples = [0.1, 0.5, 0.9, 0.5, 0.1, 0.5];
-        let kind = |enter| TriggerKind::Window { low: 0.3, high: 0.7, enter };
+        let kind = |enter| TriggerKind::Window {
+            low: 0.3,
+            high: 0.7,
+            enter,
+        };
 
         let mut t = Trigger::new(cfg(Channel::Ch1, kind(true), 0.0, 0.0, 0.0), SR);
         assert_eq!(run(&mut t, &samples), vec![1, 3, 5]);
@@ -473,16 +560,24 @@ mod tests {
     #[test]
     fn timeout_fires_once_then_rearms_on_next_edge() {
         // Timeout di 5 campioni.
-        let kind = TriggerKind::Timeout { slope: Slope::Rising, seconds: 0.005 };
+        let kind = TriggerKind::Timeout {
+            slope: Slope::Rising,
+            seconds: 0.005,
+        };
         let mut t = Trigger::new(cfg(Channel::Ch1, kind, 0.5, 0.0, 0.0), SR);
         // Fronte di salita a 1, timeout a 6; fronte a 8, timeout a 13.
-        let samples = [0.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 0.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0];
+        let samples = [
+            0.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 0.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0,
+        ];
         assert_eq!(run(&mut t, &samples), vec![6, 13]);
     }
 
     #[test]
     fn timeout_restarts_from_first_sample_after_reset() {
-        let kind = TriggerKind::Timeout { slope: Slope::Rising, seconds: 0.005 };
+        let kind = TriggerKind::Timeout {
+            slope: Slope::Rising,
+            seconds: 0.005,
+        };
         let mut t = Trigger::new(cfg(Channel::Ch1, kind, 0.5, 0.0, 0.0), SR);
         assert_eq!(t.feed(&[0.0, 0.0, 0.0], &[], 0), Vec::<u64>::new());
         t.reset();
@@ -491,7 +586,10 @@ mod tests {
 
     #[test]
     fn pattern_fires_when_combined_condition_becomes_true() {
-        let kind = TriggerKind::Pattern { ch1: Level::High, ch2: Level::Low };
+        let kind = TriggerKind::Pattern {
+            ch1: Level::High,
+            ch2: Level::Low,
+        };
         let mut t = Trigger::new(cfg(Channel::Ch1, kind, 0.5, 0.0, 0.0), SR);
         let ch1 = [0.0, 1.0, 1.0, 1.0, 0.0, 1.0];
         let ch2 = [1.0, 0.0, 0.0, 1.0, 1.0, 0.0];
@@ -500,7 +598,10 @@ mod tests {
 
     #[test]
     fn pattern_without_ch2_never_fires() {
-        let kind = TriggerKind::Pattern { ch1: Level::High, ch2: Level::DontCare };
+        let kind = TriggerKind::Pattern {
+            ch1: Level::High,
+            ch2: Level::DontCare,
+        };
         let mut t = Trigger::new(cfg(Channel::Ch1, kind, 0.5, 0.0, 0.0), SR);
         assert_eq!(t.feed(&[0.0, 1.0], &[], 0), Vec::<u64>::new());
     }
@@ -509,7 +610,10 @@ mod tests {
     fn holdoff_suppresses_triggers_closer_than_holdoff_samples() {
         // Holdoff 2.5 ms a 1 kHz: ceil -> 3 campioni.
         let mut t = edge(Slope::Rising, 0.5, 0.0, 0.0025);
-        assert_eq!(run(&mut t, &[0.0, 1.0, 0.0, 1.0, 0.0, 1.0, 0.0, 1.0]), vec![1, 5]);
+        assert_eq!(
+            run(&mut t, &[0.0, 1.0, 0.0, 1.0, 0.0, 1.0, 0.0, 1.0]),
+            vec![1, 5]
+        );
     }
 
     #[test]
@@ -520,14 +624,23 @@ mod tests {
     }
 
     fn logic(op: LogicOp, ch1: LogicCond, ch2: LogicCond, other_level: f32) -> Trigger {
-        let kind = TriggerKind::Logic { op, conds: [ch1, ch2], other_level };
+        let kind = TriggerKind::Logic {
+            op,
+            conds: [ch1, ch2],
+            other_level,
+        };
         Trigger::new(cfg(Channel::Ch1, kind, 0.5, 0.0, 0.0), SR)
     }
 
     #[test]
     fn logic_or_fires_on_edge_of_either_channel_with_own_levels() {
         // CH1 soglia 0.5, CH2 soglia 2.0: il valore 1.0 su CH2 non è un fronte.
-        let mut t = logic(LogicOp::Or, LogicCond::Edge(Slope::Rising), LogicCond::Edge(Slope::Rising), 2.0);
+        let mut t = logic(
+            LogicOp::Or,
+            LogicCond::Edge(Slope::Rising),
+            LogicCond::Edge(Slope::Rising),
+            2.0,
+        );
         let ch1 = [0.0, 1.0, 1.0, 1.0, 1.0, 1.0];
         let ch2 = [0.0, 0.0, 1.0, 0.0, 3.0, 3.0];
         assert_eq!(t.feed(&ch1, &ch2, 0), vec![1, 4]);
@@ -536,7 +649,12 @@ mod tests {
     #[test]
     fn logic_and_edge_qualified_by_level_of_other_channel() {
         // Fronte di salita su CH1 solo mentre CH2 è sopra 2.0.
-        let mut t = logic(LogicOp::And, LogicCond::Edge(Slope::Rising), LogicCond::High, 2.0);
+        let mut t = logic(
+            LogicOp::And,
+            LogicCond::Edge(Slope::Rising),
+            LogicCond::High,
+            2.0,
+        );
         let ch1 = [0.0, 1.0, 0.0, 1.0, 0.0, 1.0];
         let ch2 = [0.0, 0.0, 3.0, 3.0, 3.0, 3.0];
         assert_eq!(t.feed(&ch1, &ch2, 0), vec![3, 5]);
@@ -552,7 +670,12 @@ mod tests {
 
     #[test]
     fn logic_ignore_is_neutral_in_or() {
-        let mut t = logic(LogicOp::Or, LogicCond::Ignore, LogicCond::Edge(Slope::Falling), 2.0);
+        let mut t = logic(
+            LogicOp::Or,
+            LogicCond::Ignore,
+            LogicCond::Edge(Slope::Falling),
+            2.0,
+        );
         assert_eq!(t.feed(&[0.0, 1.0, 0.0], &[3.0, 3.0, 0.0], 0), vec![2]);
     }
 

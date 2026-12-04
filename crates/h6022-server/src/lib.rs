@@ -32,7 +32,9 @@ pub struct ServerConfig {
 
 impl Default for ServerConfig {
     fn default() -> Self {
-        ServerConfig { addr: SocketAddr::from(([127, 0, 0, 1], DEFAULT_PORT)) }
+        ServerConfig {
+            addr: SocketAddr::from(([127, 0, 0, 1], DEFAULT_PORT)),
+        }
     }
 }
 

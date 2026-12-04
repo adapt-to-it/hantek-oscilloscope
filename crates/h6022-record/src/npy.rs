@@ -30,7 +30,8 @@ pub(crate) fn writer(file: File, path: std::path::PathBuf) -> io::Result<Box<dyn
 
 /// Intestazione NPY v1.0 di 128 byte con dizionario `<f4` in ordine C e forma (righe, colonne).
 fn header(rows: u64, cols: u8) -> Vec<u8> {
-    let mut dict = format!("{{'descr': '<f4', 'fortran_order': False, 'shape': ({rows}, {cols}), }}");
+    let mut dict =
+        format!("{{'descr': '<f4', 'fortran_order': False, 'shape': ({rows}, {cols}), }}");
     // Il campo lunghezza conta dizionario, spazi di riempimento e '\n': 128 - 10 byte.
     let body_len = HEADER_LEN - 10;
     let padding = " ".repeat(body_len - 1 - dict.len());
@@ -80,10 +81,22 @@ mod tests {
         let path = dir.join("rec.npy");
         let mut writer = crate::create(&path, Format::Npy).unwrap();
         writer
-            .write_frame(&frame(0, 1000.0, 0.0, vec![0.1, 0.2, 0.3], Some(vec![-1.0, -2.0, -3.0])))
+            .write_frame(&frame(
+                0,
+                1000.0,
+                0.0,
+                vec![0.1, 0.2, 0.3],
+                Some(vec![-1.0, -2.0, -3.0]),
+            ))
             .unwrap();
         writer
-            .write_frame(&frame(1, 1000.0, 0.0, vec![0.4, 0.5, 0.6], Some(vec![-4.0, -5.0, -6.0])))
+            .write_frame(&frame(
+                1,
+                1000.0,
+                0.0,
+                vec![0.4, 0.5, 0.6],
+                Some(vec![-4.0, -5.0, -6.0]),
+            ))
             .unwrap();
         let summary = writer.finish().unwrap();
         assert_eq!(summary.samples_per_channel, 6);
@@ -93,10 +106,17 @@ mod tests {
         assert_eq!(&bytes[..8], b"\x93NUMPY\x01\x00");
         let dict = std::str::from_utf8(&bytes[10..HEADER_LEN]).unwrap();
         assert!(dict.contains("'shape': (6, 2), }"), "{dict}");
-        let data: Vec<f32> = bytes[HEADER_LEN..].as_chunks::<4>().0.iter().map(|c| f32::from_le_bytes(*c)).collect();
+        let data: Vec<f32> = bytes[HEADER_LEN..]
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|c| f32::from_le_bytes(*c))
+            .collect();
         assert_eq!(
             data,
-            vec![0.1, -1.0, 0.2, -2.0, 0.3, -3.0, 0.4, -4.0, 0.5, -5.0, 0.6, -6.0]
+            vec![
+                0.1, -1.0, 0.2, -2.0, 0.3, -3.0, 0.4, -4.0, 0.5, -5.0, 0.6, -6.0
+            ]
         );
         std::fs::remove_dir_all(&dir).unwrap();
     }

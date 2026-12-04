@@ -81,7 +81,9 @@ pub fn classify(wave: &Waveform) -> Classification {
 
     // 3. Forma analogica: THD bassa alla frequenza misurata. Se la finestra ha troppi pochi
     // periodi per la THD, decidono i fronti: una sinusoide sale e scende in circa il 60 % del periodo.
-    if let (Some(f), Some(period), Some(rise), Some(fall)) = (m.frequency, m.period, m.rise_time, m.fall_time) {
+    if let (Some(f), Some(period), Some(rise), Some(fall)) =
+        (m.frequency, m.period, m.rise_time, m.fall_time)
+    {
         let edges = (rise + fall) / period;
         if spectrum(wave, Window::FlatTop).thd_pct(f).is_none() && edges >= SLOW_EDGES {
             return done(
@@ -94,15 +96,16 @@ pub fn classify(wave: &Waveform) -> Classification {
     }
     if let Some(f) = m.frequency
         && let Some(thd) = spectrum(wave, Window::FlatTop).thd_pct(f)
-            && thd < THD_LIMIT_PCT {
-                let margin = (THD_LIMIT_PCT - thd) / THD_LIMIT_PCT;
-                return done(
-                    SignalClass::Analog,
-                    confidence(margin),
-                    format!("Analogico {}, THD {} %", frequency_text(f), decimal(thd, 1)),
-                    None,
-                );
-            }
+        && thd < THD_LIMIT_PCT
+    {
+        let margin = (THD_LIMIT_PCT - thd) / THD_LIMIT_PCT;
+        return done(
+            SignalClass::Analog,
+            confidence(margin),
+            format!("Analogico {}, THD {} %", frequency_text(f), decimal(thd, 1)),
+            None,
+        );
+    }
 
     // 4. Fronti di salita periodici: Clock o Pwm.
     if let Some(found) = periodic(&trace) {
@@ -131,7 +134,11 @@ pub fn classify(wave: &Waveform) -> Classification {
                 return done(
                     SignalClass::Serial,
                     confidence(margin),
-                    format!("Seriale, {} pacchetti, baud stimato {}", segs.len(), decimal(baud, 0)),
+                    format!(
+                        "Seriale, {} pacchetti, baud stimato {}",
+                        segs.len(),
+                        decimal(baud, 0)
+                    ),
                     Some(baud),
                 );
             }
@@ -146,7 +153,12 @@ pub fn classify(wave: &Waveform) -> Classification {
     }
 
     // 6. Nessun criterio applicabile.
-    done(SignalClass::Other, 0.5, "Forma non riconosciuta".to_string(), None)
+    done(
+        SignalClass::Other,
+        0.5,
+        "Forma non riconosciuta".to_string(),
+        None,
+    )
 }
 
 /// Clock o Pwm se i fronti di salita sono periodici (almeno due periodi) con jitter sotto soglia.
@@ -193,14 +205,22 @@ fn periodic(trace: &LogicTrace) -> Option<Classification> {
         Some(done(
             SignalClass::Clock,
             confidence(margin),
-            format!("Clock {}, duty {} %", frequency_text(freq), decimal(duty * 100.0, 1)),
+            format!(
+                "Clock {}, duty {} %",
+                frequency_text(freq),
+                decimal(duty * 100.0, 1)
+            ),
             None,
         ))
     } else {
         Some(done(
             SignalClass::Pwm,
             confidence(margin),
-            format!("PWM {}, duty medio {} %", frequency_text(freq), decimal(duty * 100.0, 1)),
+            format!(
+                "PWM {}, duty medio {} %",
+                frequency_text(freq),
+                decimal(duty * 100.0, 1)
+            ),
             None,
         ))
     }
@@ -272,14 +292,25 @@ pub fn segment(trace: &LogicTrace, min_gap_s: Option<f64>) -> Vec<Segment> {
     out
 }
 
-fn done(class: SignalClass, confidence: f32, summary: String, baud_estimate: Option<f64>) -> Classification {
+fn done(
+    class: SignalClass,
+    confidence: f32,
+    summary: String,
+    baud_estimate: Option<f64>,
+) -> Classification {
     let suggested_decoders = match class {
         SignalClass::Clock | SignalClass::Pwm => vec!["pwm"],
         SignalClass::Serial => vec!["uart", "manchester", "onewire"],
         SignalClass::Burst => vec!["ir_nec", "ir_rc5"],
         _ => Vec::new(),
     };
-    Classification { class, confidence, summary, baud_estimate, suggested_decoders }
+    Classification {
+        class,
+        confidence,
+        summary,
+        baud_estimate,
+        suggested_decoders,
+    }
 }
 
 /// Confidenza da margine normalizzato: 1.0 se il criterio è largamente rispettato, 0.5 sulla soglia.
@@ -317,7 +348,11 @@ mod tests {
     const SR: f64 = 100_000.0;
 
     fn wave(samples: Vec<f32>) -> Waveform {
-        Waveform { samples, sample_rate: SR, t0: 0.0 }
+        Waveform {
+            samples,
+            sample_rate: SR,
+            t0: 0.0,
+        }
     }
 
     /// Quadra con periodo di `period` campioni, livello alto per `high` campioni di ogni periodo.
@@ -366,7 +401,11 @@ mod tests {
         let samples: Vec<f32> = (0..1000)
             .map(|i| (2.0 * PI * 1000.0 * i as f64 / 100_000.0).sin() as f32)
             .collect();
-        let c = classify(&Waveform { samples, sample_rate: 100_000.0, t0: 0.0 });
+        let c = classify(&Waveform {
+            samples,
+            sample_rate: 100_000.0,
+            t0: 0.0,
+        });
         assert_eq!(c.class, SignalClass::Analog, "{}", c.summary);
     }
 
@@ -377,7 +416,11 @@ mod tests {
         let samples: Vec<f32> = (0..1024)
             .map(|i| (2.0 * PI * 1000.0 * i as f64 / sr).sin() as f32)
             .collect();
-        let c = classify(&Waveform { samples, sample_rate: sr, t0: 0.0 });
+        let c = classify(&Waveform {
+            samples,
+            sample_rate: sr,
+            t0: 0.0,
+        });
         assert_eq!(c.class, SignalClass::Analog, "{}", c.summary);
     }
 

@@ -25,7 +25,14 @@ pub struct UartConfig {
 
 impl Default for UartConfig {
     fn default() -> Self {
-        UartConfig { baud: None, data_bits: 8, parity: Parity::None, stop_bits: 1.0, lsb_first: true, inverted: false }
+        UartConfig {
+            baud: None,
+            data_bits: 8,
+            parity: Parity::None,
+            stop_bits: 1.0,
+            lsb_first: true,
+            inverted: false,
+        }
     }
 }
 
@@ -49,7 +56,10 @@ pub fn estimate_baud(trace: &LogicTrace) -> Option<f64> {
         .filter(|&d| d >= 2)
         .min()?;
     let raw = trace.sample_rate / min as f64;
-    let standard = STANDARD_BAUDS.iter().copied().find(|&s| (raw - s).abs() <= 0.05 * s);
+    let standard = STANDARD_BAUDS
+        .iter()
+        .copied()
+        .find(|&s| (raw - s).abs() <= 0.05 * s);
     Some(standard.unwrap_or(raw))
 }
 
@@ -97,20 +107,39 @@ pub fn decode(trace: &LogicTrace, config: &UartConfig) -> Vec<Annotation> {
         for k in 0..data_bits {
             if level(1 + k) {
                 ones += 1;
-                let shift = if config.lsb_first { k } else { data_bits - 1 - k };
+                let shift = if config.lsb_first {
+                    k
+                } else {
+                    data_bits - 1 - k
+                };
                 value |= 1u64 << shift;
             }
         }
         out.push(Annotation::new(at(edge(0)), at(edge(1)), "start", "start"));
-        out.push(Annotation::new(at(edge(1)), at(edge(1 + data_bits)), "data", byte_text(value)).with_value(value));
+        out.push(
+            Annotation::new(
+                at(edge(1)),
+                at(edge(1 + data_bits)),
+                "data",
+                byte_text(value),
+            )
+            .with_value(value),
+        );
 
         if config.parity != Parity::None {
             let p_idx = 1 + data_bits;
             let p = level(p_idx);
             // Pari: uni di dati e parità in numero pari; dispari: in numero dispari.
-            let ok = if config.parity == Parity::Even { (ones % 2 == 1) == p } else { ones.is_multiple_of(2) == p };
+            let ok = if config.parity == Parity::Even {
+                (ones % 2 == 1) == p
+            } else {
+                ones.is_multiple_of(2) == p
+            };
             let span = (at(edge(p_idx)), at(edge(p_idx + 1)));
-            out.push(Annotation::new(span.0, span.1, "parity", if p { "1" } else { "0" }).with_value(u64::from(p)));
+            out.push(
+                Annotation::new(span.0, span.1, "parity", if p { "1" } else { "0" })
+                    .with_value(u64::from(p)),
+            );
             if !ok {
                 out.push(Annotation::new(span.0, span.1, "error", "parity").as_error());
             }
@@ -175,7 +204,10 @@ mod tests {
     }
 
     fn cfg(baud: Option<f64>) -> UartConfig {
-        UartConfig { baud, ..UartConfig::default() }
+        UartConfig {
+            baud,
+            ..UartConfig::default()
+        }
     }
 
     #[test]
@@ -184,7 +216,11 @@ mod tests {
         bits.extend(frame(b'i', None, true));
         let t = trace_from_runs(&uart_runs(&bits, 9600.0, false));
         let out = decode(&t, &cfg(None));
-        let texts: Vec<&str> = out.iter().filter(|a| a.kind == "data").map(|a| a.text.as_str()).collect();
+        let texts: Vec<&str> = out
+            .iter()
+            .filter(|a| a.kind == "data")
+            .map(|a| a.text.as_str())
+            .collect();
         assert_eq!(texts, ["0x48 'H'", "0x69 'i'"]);
         assert!(out.iter().all(|a| !a.error));
     }
@@ -198,11 +234,19 @@ mod tests {
     #[test]
     fn wrong_parity_is_reported() {
         // 'H' ha due bit a 1 nei dati: con parità pari il bit corretto è 0.
-        let config = UartConfig { baud: Some(9600.0), parity: Parity::Even, ..UartConfig::default() };
+        let config = UartConfig {
+            baud: Some(9600.0),
+            parity: Parity::Even,
+            ..UartConfig::default()
+        };
         let good = trace_from_runs(&uart_runs(&frame(b'H', Some(false), true), 9600.0, false));
         assert!(decode(&good, &config).iter().all(|a| !a.error));
         let bad = trace_from_runs(&uart_runs(&frame(b'H', Some(true), true), 9600.0, false));
-        assert!(decode(&bad, &config).iter().any(|a| a.kind == "error" && a.text == "parity"));
+        assert!(
+            decode(&bad, &config)
+                .iter()
+                .any(|a| a.kind == "error" && a.text == "parity")
+        );
     }
 
     #[test]
@@ -215,9 +259,17 @@ mod tests {
     #[test]
     fn inverted_line_decodes_after_negation() {
         let t = trace_from_runs(&uart_runs(&frame(b'H', None, true), 9600.0, true));
-        let config = UartConfig { baud: Some(9600.0), inverted: true, ..UartConfig::default() };
+        let config = UartConfig {
+            baud: Some(9600.0),
+            inverted: true,
+            ..UartConfig::default()
+        };
         let out = decode(&t, &config);
-        let texts: Vec<&str> = out.iter().filter(|a| a.kind == "data").map(|a| a.text.as_str()).collect();
+        let texts: Vec<&str> = out
+            .iter()
+            .filter(|a| a.kind == "data")
+            .map(|a| a.text.as_str())
+            .collect();
         assert_eq!(texts, ["0x48 'H'"]);
     }
 }

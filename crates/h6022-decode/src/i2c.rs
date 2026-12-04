@@ -7,7 +7,12 @@ use crate::{Annotation, LogicTrace};
 #[derive(Clone, Copy)]
 enum St {
     Idle,
-    Bits { addr: bool, edges: u8, value: u8, first: usize },
+    Bits {
+        addr: bool,
+        edges: u8,
+        value: u8,
+        first: usize,
+    },
 }
 
 /// Annotazioni "start" (anche ripetuto), "address" (testo "0x50 W" o "0x50 R", value = indirizzo 7 bit),
@@ -53,11 +58,22 @@ pub fn decode(scl: &LogicTrace, sda: &LogicTrace) -> Vec<Annotation> {
                     St::Bits { .. } => "start ripetuto",
                 };
                 out.push(Annotation::new(t, t, "start", text));
-                st = St::Bits { addr: true, edges: 0, value: 0, first: idx };
+                st = St::Bits {
+                    addr: true,
+                    edges: 0,
+                    value: 0,
+                    first: idx,
+                };
             }
         } else if scl_edge && scl_high {
             // Fronte di salita di SCL: si legge SDA.
-            if let St::Bits { addr, edges, value, first } = st {
+            if let St::Bits {
+                addr,
+                edges,
+                value,
+                first,
+            } = st
+            {
                 st = if edges < 8 {
                     let value = (value << 1) | u8::from(sda_high);
                     let first = if edges == 0 { idx } else { first };
@@ -67,20 +83,33 @@ pub fn decode(scl: &LogicTrace, sda: &LogicTrace) -> Vec<Annotation> {
                             let rw = if value & 1 == 1 { "R" } else { "W" };
                             let text = format!("0x{:02X} {}", value >> 1, rw);
                             out.push(
-                                Annotation::new(s, e, "address", text).with_value(u64::from(value >> 1)),
+                                Annotation::new(s, e, "address", text)
+                                    .with_value(u64::from(value >> 1)),
                             );
                         } else {
                             let text = format!("0x{:02X}", value);
-                            out.push(Annotation::new(s, e, "data", text).with_value(u64::from(value)));
+                            out.push(
+                                Annotation::new(s, e, "data", text).with_value(u64::from(value)),
+                            );
                         }
                     }
-                    St::Bits { addr, edges: edges + 1, value, first }
+                    St::Bits {
+                        addr,
+                        edges: edges + 1,
+                        value,
+                        first,
+                    }
                 } else {
                     // Nono fronte: ack se SDA basso.
                     let kind = if sda_high { "nack" } else { "ack" };
                     let end = scl.time(scl.next_transition(idx + 1).unwrap_or(scl.len));
                     out.push(Annotation::new(t, end, kind, kind));
-                    St::Bits { addr: false, edges: 0, value: 0, first: 0 }
+                    St::Bits {
+                        addr: false,
+                        edges: 0,
+                        value: 0,
+                        first: 0,
+                    }
                 };
             }
         }
@@ -103,7 +132,10 @@ mod tests {
 
     impl Wire {
         fn new() -> Self {
-            Wire { scl: vec![true; 4], sda: vec![true; 4] }
+            Wire {
+                scl: vec![true; 4],
+                sda: vec![true; 4],
+            }
         }
 
         fn push(&mut self, scl: bool, sda: bool, n: usize) {
@@ -145,7 +177,9 @@ mod tests {
     }
 
     fn from_levels(levels: &[bool]) -> LogicTrace {
-        let transitions = (1..levels.len()).filter(|&i| levels[i] != levels[i - 1]).collect();
+        let transitions = (1..levels.len())
+            .filter(|&i| levels[i] != levels[i - 1])
+            .collect();
         LogicTrace::from_transitions(FS, levels.len(), levels[0], transitions)
     }
 
@@ -166,7 +200,12 @@ mod tests {
         w.stop();
         let (scl, sda) = w.traces();
         let anns = decode(&scl, &sda);
-        assert_eq!(kinds(&anns), ["start", "address", "ack", "data", "ack", "data", "ack", "stop"]);
+        assert_eq!(
+            kinds(&anns),
+            [
+                "start", "address", "ack", "data", "ack", "data", "ack", "stop"
+            ]
+        );
         assert_eq!(anns[1].text, "0x50 W");
         assert_eq!(anns[1].value, Some(0x50));
         assert_eq!(anns[3].text, "0x00");
@@ -186,7 +225,10 @@ mod tests {
         w.stop();
         let (scl, sda) = w.traces();
         let anns = decode(&scl, &sda);
-        assert_eq!(kinds(&anns), ["start", "address", "ack", "data", "nack", "stop"]);
+        assert_eq!(
+            kinds(&anns),
+            ["start", "address", "ack", "data", "nack", "stop"]
+        );
         assert_eq!(anns[1].text, "0x50 R");
         assert_eq!(anns[3].text, "0x5A");
     }
@@ -207,7 +249,9 @@ mod tests {
         let anns = decode(&scl, &sda);
         assert_eq!(
             kinds(&anns),
-            ["start", "address", "ack", "data", "ack", "start", "address", "nack", "stop"]
+            [
+                "start", "address", "ack", "data", "ack", "start", "address", "nack", "stop"
+            ]
         );
         assert_eq!(anns[5].text, "start ripetuto");
         assert_eq!(anns[6].text, "0x50 R");
@@ -219,7 +263,8 @@ mod tests {
         w.start();
         w.stop();
         let (scl, sda) = w.traces();
-        let other = LogicTrace::from_transitions(FS / 2.0, sda.len, sda.initial, sda.transitions.clone());
+        let other =
+            LogicTrace::from_transitions(FS / 2.0, sda.len, sda.initial, sda.transitions.clone());
         assert!(decode(&scl, &other).is_empty());
     }
 }

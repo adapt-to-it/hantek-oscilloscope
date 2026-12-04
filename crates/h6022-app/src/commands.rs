@@ -161,7 +161,6 @@ pub fn subscribe_display(state: State<'_, AppState>, channel: Channel<InvokeResp
     });
 }
 
-
 #[tauri::command]
 pub fn get_trigger_level(state: State<'_, AppState>) -> f32 {
     state.engine.config().trigger.level
@@ -181,7 +180,10 @@ pub fn get_acquisition(state: State<'_, AppState>) -> AcquisitionSettings {
 
 /// Applica trigger, sonde, accoppiamento e pretrigger. Se il motore li rifiuta, resta la configurazione di prima.
 #[tauri::command]
-pub fn set_acquisition(state: State<'_, AppState>, settings: AcquisitionSettings) -> Result<(), String> {
+pub fn set_acquisition(
+    state: State<'_, AppState>,
+    settings: AcquisitionSettings,
+) -> Result<(), String> {
     let mut config = state.engine.config();
     settings.apply(&mut config)?;
     // La sonda cambia la portata necessaria: la vista la ricalcola.
@@ -237,7 +239,9 @@ pub fn xy(state: State<'_, AppState>) -> Option<XyView> {
 /// Vista iniziale scelta con `H6022_MODE` (`time`, `spectrum`, `xy`); serve alle catture automatiche.
 #[tauri::command]
 pub fn initial_mode() -> Option<String> {
-    std::env::var("H6022_MODE").ok().filter(|m| matches!(m.as_str(), "time" | "spectrum" | "xy"))
+    std::env::var("H6022_MODE")
+        .ok()
+        .filter(|m| matches!(m.as_str(), "time" | "spectrum" | "xy"))
 }
 
 /// Decodifica il frame più recente con i parametri dello strumento MCP `decode`.
@@ -247,14 +251,21 @@ pub fn decode(
     state: State<'_, AppState>,
     params: h6022_server::api_decode::DecodeParams,
 ) -> Result<Option<h6022_server::api_decode::DecodeView>, String> {
-    let Some(frame) = state.engine.latest_frame() else { return Ok(None) };
-    h6022_server::decode_tools::decode_view(&frame, params).map(Some).map_err(|e| e.message.to_string())
+    let Some(frame) = state.engine.latest_frame() else {
+        return Ok(None);
+    };
+    h6022_server::decode_tools::decode_view(&frame, params)
+        .map(Some)
+        .map_err(|e| e.message.to_string())
 }
 
 /// Avvia una registrazione con i parametri dello strumento MCP `start_recording`.
 /// Una registrazione già finita per limite viene chiusa prima; una ancora attiva dà errore.
-#[tauri::command]
-pub fn start_recording(state: State<'_, AppState>, params: RecordParams) -> Result<RecordingView, String> {
+#[tauri::command(async)]
+pub fn start_recording(
+    state: State<'_, AppState>,
+    params: RecordParams,
+) -> Result<RecordingView, String> {
     let mut slot = state.recorder.lock().unwrap();
     if let Some(old) = slot.take() {
         if old.status().running {
@@ -270,22 +281,41 @@ pub fn start_recording(state: State<'_, AppState>, params: RecordParams) -> Resu
 }
 
 /// Ferma la registrazione e restituisce il riepilogo.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn stop_recording(state: State<'_, AppState>) -> Result<RecordSummaryView, String> {
-    let recorder = state.recorder.lock().unwrap().take().ok_or("nessuna registrazione attiva")?;
-    recorder.stop().map(record_summary_view).map_err(|e| e.to_string())
+    let recorder = state
+        .recorder
+        .lock()
+        .unwrap()
+        .take()
+        .ok_or("nessuna registrazione attiva")?;
+    recorder
+        .stop()
+        .map(record_summary_view)
+        .map_err(|e| e.to_string())
 }
 
 /// Stato della registrazione; `None` se non ne è stata avviata una.
 #[tauri::command]
 pub fn recording_status(state: State<'_, AppState>) -> Option<RecordingView> {
-    state.recorder.lock().unwrap().as_ref().map(|r| recording_view(r.status()))
+    state
+        .recorder
+        .lock()
+        .unwrap()
+        .as_ref()
+        .map(|r| recording_view(r.status()))
 }
 
 /// Esporta il frame più recente in vcd o sr con i parametri dello strumento MCP `export_logic`.
 #[tauri::command(async)]
-pub fn export_logic(state: State<'_, AppState>, params: ExportParams) -> Result<ExportView, String> {
-    let frame = state.engine.latest_frame().ok_or("nessun frame da esportare")?;
+pub fn export_logic(
+    state: State<'_, AppState>,
+    params: ExportParams,
+) -> Result<ExportView, String> {
+    let frame = state
+        .engine
+        .latest_frame()
+        .ok_or("nessun frame da esportare")?;
     export_view(&frame, params).map_err(|e| e.message.to_string())
 }
 
@@ -308,7 +338,9 @@ pub fn classify(
     state: State<'_, AppState>,
     channel: u8,
 ) -> Result<Option<h6022_server::api_decode::ClassificationView>, String> {
-    let Some(frame) = state.engine.latest_frame() else { return Ok(None) };
+    let Some(frame) = state.engine.latest_frame() else {
+        return Ok(None);
+    };
     let wave = match channel {
         1 => Some(&frame.ch1),
         2 => frame.ch2.as_ref(),

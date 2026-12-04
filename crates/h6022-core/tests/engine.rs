@@ -4,8 +4,10 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use h6022_core::engine::{Engine, EngineHandle};
-use h6022_core::sim::{SignalSpec, Shape, SimulatedSource};
-use h6022_core::types::{CoreError, EngineConfig, Frame, RunState, Slope, TriggerConfig, TriggerKind, TriggerMode};
+use h6022_core::sim::{Shape, SignalSpec, SimulatedSource};
+use h6022_core::types::{
+    CoreError, EngineConfig, Frame, RunState, Slope, TriggerConfig, TriggerKind, TriggerMode,
+};
 use h6022_usb::{AcquisitionConfig, Channel, ChannelMode, Coupling, SampleRate, VoltageRange};
 
 const WAIT: Duration = Duration::from_secs(5);
@@ -47,7 +49,9 @@ fn config(mode: TriggerMode, sample_rate: SampleRate) -> EngineConfig {
         },
         trigger: TriggerConfig {
             source: Channel::Ch1,
-            kind: TriggerKind::Edge { slope: Slope::Rising },
+            kind: TriggerKind::Edge {
+                slope: Slope::Rising,
+            },
             level: 1.5,
             hysteresis: 0.0,
             holdoff: 0.0,
@@ -71,7 +75,10 @@ fn next_frame(rx: &Receiver<Arc<Frame>>) -> Arc<Frame> {
 fn wait_until(mut cond: impl FnMut() -> bool) {
     let deadline = Instant::now() + WAIT;
     while !cond() {
-        assert!(Instant::now() < deadline, "condizione non raggiunta in tempo");
+        assert!(
+            Instant::now() < deadline,
+            "condizione non raggiunta in tempo"
+        );
         thread::sleep(Duration::from_millis(1));
     }
 }
@@ -91,7 +98,11 @@ fn rising_trigger_at_1_5_v_lands_on_pretrigger_index() {
     let samples = &frame.ch1.samples;
     assert_eq!(samples.len(), RECORD_LENGTH);
     assert!(samples[PRE] >= 1.5, "campione di trigger {}", samples[PRE]);
-    assert!(samples[PRE - 1] < 1.5, "campione precedente {}", samples[PRE - 1]);
+    assert!(
+        samples[PRE - 1] < 1.5,
+        "campione precedente {}",
+        samples[PRE - 1]
+    );
     assert_eq!(frame.ch1.sample_rate, 1_000_000.0);
     assert!((frame.ch1.t0 + PRE as f64 / 1_000_000.0).abs() < 1e-12);
     assert!(frame.ch2.is_some());
@@ -137,7 +148,10 @@ fn auto_without_trigger_publishes_unsynchronized_frames() {
 
 #[test]
 fn roll_publishes_last_samples_without_trigger() {
-    let engine = start([square_0_3v(11_000.0), square_0_3v(1_000.0)], config(TriggerMode::Roll, SampleRate(1)));
+    let engine = start(
+        [square_0_3v(11_000.0), square_0_3v(1_000.0)],
+        config(TriggerMode::Roll, SampleRate(1)),
+    );
     let rx = engine.subscribe();
     let _first = next_frame(&rx);
     let frame = next_frame(&rx);
@@ -176,7 +190,9 @@ fn set_config_changes_sample_rate_and_frames_follow() {
     assert_eq!(next_frame(&rx).ch1.sample_rate, 1_000_000.0);
 
     let new_rate = SampleRate(2);
-    engine.set_config(config(TriggerMode::Auto, new_rate)).unwrap();
+    engine
+        .set_config(config(TriggerMode::Auto, new_rate))
+        .unwrap();
     assert_eq!(engine.config().acquisition.sample_rate, new_rate);
 
     let new_hz = f64::from(new_rate.hz());
@@ -235,9 +251,7 @@ impl h6022_core::SampleSource for Scripted {
                 *out = block;
                 Ok(())
             }
-            None => {
-                Err(CoreError::Device(h6022_usb::Error::Timeout))
-            }
+            None => Err(CoreError::Device(h6022_usb::Error::Timeout)),
         }
     }
 
@@ -264,8 +278,11 @@ fn triggers_and_records_stay_inside_one_segment() {
         ch1,
         breaks: vec![600],
     };
-    let source = Scripted { blocks: [block].into() };
-    let engine = Engine::start(Box::new(source), config(TriggerMode::Normal, SampleRate(1))).expect("avvio");
+    let source = Scripted {
+        blocks: [block].into(),
+    };
+    let engine =
+        Engine::start(Box::new(source), config(TriggerMode::Normal, SampleRate(1))).expect("avvio");
     let rx = engine.subscribe();
     let frame = next_frame(&rx);
     engine.shutdown().unwrap();
@@ -291,8 +308,11 @@ fn records_longer_than_segments_are_counted_as_cut() {
         ch1,
         breaks: vec![500, 1000, 1500],
     };
-    let source = Scripted { blocks: [block].into() };
-    let engine = Engine::start(Box::new(source), config(TriggerMode::Normal, SampleRate(1))).expect("avvio");
+    let source = Scripted {
+        blocks: [block].into(),
+    };
+    let engine =
+        Engine::start(Box::new(source), config(TriggerMode::Normal, SampleRate(1))).expect("avvio");
     let deadline = Instant::now() + WAIT;
     while engine.stats().segments < 3 {
         assert!(Instant::now() < deadline, "segmenti non contati");

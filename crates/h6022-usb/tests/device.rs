@@ -6,17 +6,32 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use h6022_usb::{
-    AcquisitionConfig, BulkSource, Block, Channel, ChannelMode, Coupling, Error, Hantek6022,
-    Result, SampleRate, StreamConfig, StreamStats, Transport, VoltageRange, BULK_EP_IN,
-    CALIBRATION_EEPROM_LEN, CALIBRATION_EEPROM_OFFSET, FIRMWARE_VERSION, FirmwareInfo, req,
+    AcquisitionConfig, BULK_EP_IN, Block, BulkSource, CALIBRATION_EEPROM_LEN,
+    CALIBRATION_EEPROM_OFFSET, Channel, ChannelMode, Coupling, Error, FIRMWARE_VERSION,
+    FirmwareInfo, Hantek6022, Result, SampleRate, StreamConfig, StreamStats, Transport,
+    VoltageRange, req,
 };
 
 /// Operazione registrata dal trasporto simulato, nell'ordine di esecuzione.
 #[derive(Debug, PartialEq)]
 enum Event {
-    ControlIn { request: u8, value: u16, index: u16, len: u16 },
-    ControlOut { request: u8, value: u16, index: u16, data: Vec<u8> },
-    OpenBulk { endpoint: u8, transfer_size: usize, queue_depth: usize },
+    ControlIn {
+        request: u8,
+        value: u16,
+        index: u16,
+        len: u16,
+    },
+    ControlOut {
+        request: u8,
+        value: u16,
+        index: u16,
+        data: Vec<u8>,
+    },
+    OpenBulk {
+        endpoint: u8,
+        transfer_size: usize,
+        queue_depth: usize,
+    },
 }
 
 fn out(request: u8, data: &[u8]) -> Event {
@@ -83,7 +98,12 @@ impl Transport for Fake {
         Ok(vec![0x80; usize::from(len)])
     }
 
-    fn open_bulk(&self, endpoint: u8, transfer_size: usize, queue_depth: usize) -> Result<FakeBulk> {
+    fn open_bulk(
+        &self,
+        endpoint: u8,
+        transfer_size: usize,
+        queue_depth: usize,
+    ) -> Result<FakeBulk> {
         self.shared.log.borrow_mut().push(Event::OpenBulk {
             endpoint,
             transfer_size,
@@ -218,24 +238,25 @@ fn set_voltage_range_uses_channel_request_and_updates_that_channel() {
     dev.set_voltage_range(Channel::Ch2, VoltageRange::V1)
         .expect("set_voltage_range");
     assert_eq!(*shared.log.borrow(), vec![out(req::CH2_RANGE, &[5])]);
-    assert_eq!(
-        dev.config().range,
-        [VoltageRange::V5, VoltageRange::V1]
-    );
+    assert_eq!(dev.config().range, [VoltageRange::V5, VoltageRange::V1]);
 }
 
 #[test]
 fn failed_voltage_range_keeps_config() {
     let (mut dev, shared) = device();
     shared.fail.set(Some(req::CH1_RANGE));
-    assert!(dev.set_voltage_range(Channel::Ch1, VoltageRange::V0_5).is_err());
+    assert!(
+        dev.set_voltage_range(Channel::Ch1, VoltageRange::V0_5)
+            .is_err()
+    );
     assert_eq!(dev.config().range, [VoltageRange::V5, VoltageRange::V5]);
 }
 
 #[test]
 fn set_channel_mode_sends_discriminant() {
     let (mut dev, shared) = device();
-    dev.set_channel_mode(ChannelMode::Single).expect("set_channel_mode");
+    dev.set_channel_mode(ChannelMode::Single)
+        .expect("set_channel_mode");
     assert_eq!(dev.config().mode, ChannelMode::Single);
     assert_eq!(*shared.log.borrow(), vec![out(req::NUM_CHANNELS, &[1])]);
 }
@@ -243,9 +264,12 @@ fn set_channel_mode_sends_discriminant() {
 #[test]
 fn set_coupling_always_sends_both_channels() {
     let (mut dev, shared) = device();
-    dev.set_coupling(Channel::Ch1, Coupling::Ac).expect("ch1 ac");
-    dev.set_coupling(Channel::Ch2, Coupling::Ac).expect("ch2 ac");
-    dev.set_coupling(Channel::Ch1, Coupling::Dc).expect("ch1 dc");
+    dev.set_coupling(Channel::Ch1, Coupling::Ac)
+        .expect("ch1 ac");
+    dev.set_coupling(Channel::Ch2, Coupling::Ac)
+        .expect("ch2 ac");
+    dev.set_coupling(Channel::Ch1, Coupling::Dc)
+        .expect("ch1 dc");
     assert_eq!(
         *shared.log.borrow(),
         vec![
@@ -307,7 +331,9 @@ fn calibration_frequency_rejects_out_of_range_without_sending() {
 #[test]
 fn start_stream_opens_bulk_before_start_command() {
     let (mut dev, shared) = device();
-    let _stream = dev.start_stream(StreamConfig::default()).expect("start_stream");
+    let _stream = dev
+        .start_stream(StreamConfig::default())
+        .expect("start_stream");
     assert_eq!(
         *shared.log.borrow(),
         vec![
@@ -377,10 +403,13 @@ fn megabytes_per_second_divides_by_decimal_megabytes() {
 fn dual_mode_splits_interleaved_bytes_with_carry() {
     let (mut dev, shared) = device();
     // A 48 MS/s l'inizio dello stream non ha campioni da scartare.
-    dev.set_sample_rate(SampleRate(48)).expect("set_sample_rate");
+    dev.set_sample_rate(SampleRate(48))
+        .expect("set_sample_rate");
     shared.chunks.borrow_mut().push_back(vec![1, 2, 3]);
     shared.chunks.borrow_mut().push_back(vec![4, 5, 6]);
-    let mut stream = dev.start_stream(StreamConfig::default()).expect("start_stream");
+    let mut stream = dev
+        .start_stream(StreamConfig::default())
+        .expect("start_stream");
     let mut block = Block::default();
 
     stream.next_block(&mut block).expect("first block");
@@ -402,11 +431,15 @@ fn dual_mode_splits_interleaved_bytes_with_carry() {
 #[test]
 fn single_mode_puts_all_bytes_in_ch1() {
     let (mut dev, shared) = device();
-    dev.set_sample_rate(SampleRate(48)).expect("set_sample_rate");
-    dev.set_channel_mode(ChannelMode::Single).expect("set_channel_mode");
+    dev.set_sample_rate(SampleRate(48))
+        .expect("set_sample_rate");
+    dev.set_channel_mode(ChannelMode::Single)
+        .expect("set_channel_mode");
     shared.chunks.borrow_mut().push_back(vec![1, 2, 3]);
     shared.chunks.borrow_mut().push_back(vec![4, 5]);
-    let mut stream = dev.start_stream(StreamConfig::default()).expect("start_stream");
+    let mut stream = dev
+        .start_stream(StreamConfig::default())
+        .expect("start_stream");
     assert_eq!(stream.mode(), ChannelMode::Single);
     let mut block = Block::default();
 
@@ -424,12 +457,11 @@ fn single_mode_puts_all_bytes_in_ch1() {
 #[test]
 fn next_block_reports_timeout_when_no_transfer_arrives() {
     let (mut dev, _shared) = device();
-    let mut stream = dev.start_stream(StreamConfig::default()).expect("start_stream");
+    let mut stream = dev
+        .start_stream(StreamConfig::default())
+        .expect("start_stream");
     let mut block = Block::default();
-    assert!(matches!(
-        stream.next_block(&mut block),
-        Err(Error::Timeout)
-    ));
+    assert!(matches!(stream.next_block(&mut block), Err(Error::Timeout)));
 }
 
 #[test]
@@ -488,10 +520,13 @@ fn data_packet() -> Vec<u8> {
 #[test]
 fn marker_packet_becomes_a_break_at_48_msps() {
     let (mut dev, shared) = device();
-    dev.set_sample_rate(SampleRate(48)).expect("set_sample_rate");
+    dev.set_sample_rate(SampleRate(48))
+        .expect("set_sample_rate");
     let transfer = [data_packet(), marker(1), data_packet()].concat();
     shared.chunks.borrow_mut().push_back(transfer);
-    let mut stream = dev.start_stream(StreamConfig::default()).expect("start_stream");
+    let mut stream = dev
+        .start_stream(StreamConfig::default())
+        .expect("start_stream");
     let mut block = Block::default();
 
     stream.next_block(&mut block).expect("block");
@@ -506,11 +541,17 @@ fn marker_packet_becomes_a_break_at_48_msps() {
 #[test]
 fn segment_start_drops_stale_samples_at_24_msps_and_below() {
     let (mut dev, shared) = device();
-    dev.set_sample_rate(SampleRate(24)).expect("set_sample_rate");
+    dev.set_sample_rate(SampleRate(24))
+        .expect("set_sample_rate");
     // Il marcatore chiude il primo trasferimento: lo scarto continua nel successivo.
-    shared.chunks.borrow_mut().push_back([data_packet(), marker(1)].concat());
+    shared
+        .chunks
+        .borrow_mut()
+        .push_back([data_packet(), marker(1)].concat());
     shared.chunks.borrow_mut().push_back(data_packet());
-    let mut stream = dev.start_stream(StreamConfig::default()).expect("start_stream");
+    let mut stream = dev
+        .start_stream(StreamConfig::default())
+        .expect("start_stream");
     let mut block = Block::default();
 
     // Anche l'inizio dello stream è un inizio di segmento.
@@ -529,10 +570,13 @@ fn segment_start_drops_stale_samples_at_24_msps_and_below() {
 #[test]
 fn consecutive_markers_give_a_single_break() {
     let (mut dev, shared) = device();
-    dev.set_sample_rate(SampleRate(48)).expect("set_sample_rate");
+    dev.set_sample_rate(SampleRate(48))
+        .expect("set_sample_rate");
     let transfer = [data_packet(), marker(1), marker(2), data_packet()].concat();
     shared.chunks.borrow_mut().push_back(transfer);
-    let mut stream = dev.start_stream(StreamConfig::default()).expect("start_stream");
+    let mut stream = dev
+        .start_stream(StreamConfig::default())
+        .expect("start_stream");
     let mut block = Block::default();
 
     stream.next_block(&mut block).expect("block");
@@ -544,7 +588,8 @@ fn consecutive_markers_give_a_single_break() {
 #[test]
 fn data_before_the_start_marker_is_dropped() {
     let (mut dev, shared) = device();
-    dev.set_sample_rate(SampleRate(48)).expect("set_sample_rate");
+    dev.set_sample_rate(SampleRate(48))
+        .expect("set_sample_rate");
     shared.manual_start_marker.set(true);
     // Un trasferimento rimasto in coda: pacchetti vecchi, poi il marcatore di avvio.
     let stale = vec![0xaa; 2048];
@@ -552,7 +597,9 @@ fn data_before_the_start_marker_is_dropped() {
         .chunks
         .borrow_mut()
         .push_back([stale, marker(0), data_packet()].concat());
-    let mut stream = dev.start_stream(StreamConfig::default()).expect("start_stream");
+    let mut stream = dev
+        .start_stream(StreamConfig::default())
+        .expect("start_stream");
     let mut block = Block::default();
 
     stream.next_block(&mut block).expect("block");
@@ -566,11 +613,17 @@ fn data_before_the_start_marker_is_dropped() {
 #[test]
 fn transfers_before_the_start_marker_give_empty_blocks() {
     let (mut dev, shared) = device();
-    dev.set_sample_rate(SampleRate(48)).expect("set_sample_rate");
+    dev.set_sample_rate(SampleRate(48))
+        .expect("set_sample_rate");
     shared.manual_start_marker.set(true);
     shared.chunks.borrow_mut().push_back(vec![0xaa; 1024]);
-    shared.chunks.borrow_mut().push_back([marker(0), data_packet()].concat());
-    let mut stream = dev.start_stream(StreamConfig::default()).expect("start_stream");
+    shared
+        .chunks
+        .borrow_mut()
+        .push_back([marker(0), data_packet()].concat());
+    let mut stream = dev
+        .start_stream(StreamConfig::default())
+        .expect("start_stream");
     let mut block = Block::default();
 
     stream.next_block(&mut block).expect("stale block");

@@ -10,7 +10,8 @@ use crate::stream::{Stream, StreamConfig};
 use crate::transport::{BulkSource, Transport};
 use crate::types::{
     BULK_EP_IN, CALIBRATION_EEPROM_LEN, CALIBRATION_EEPROM_OFFSET, Channel, ChannelMode, Coupling,
-    FIRMWARE_VERSION, FirmwareInfo, PID_6022BE, SampleRate, VID_FIRMWARE, VID_NO_FIRMWARE, VoltageRange, req,
+    FIRMWARE_VERSION, FirmwareInfo, PID_6022BE, SampleRate, VID_FIRMWARE, VID_NO_FIRMWARE,
+    VoltageRange, req,
 };
 use crate::{Error, Result};
 
@@ -76,7 +77,10 @@ fn recover_by_reset() -> Result<Hantek6022<NusbTransport>> {
 }
 
 /// Carica il firmware sul dispositivo con `vendor_id`, attende la rienumerazione e lo apre.
-fn reload_firmware(vendor_id: u16, renumeration_timeout: Duration) -> Result<Hantek6022<NusbTransport>> {
+fn reload_firmware(
+    vendor_id: u16,
+    renumeration_timeout: Duration,
+) -> Result<Hantek6022<NusbTransport>> {
     let raw = NusbTransport::open(vendor_id, PID_6022BE)?;
     firmware::upload(&raw, DSO6022BE_HEX)?;
     drop(raw);
@@ -171,7 +175,10 @@ impl<T: Transport> Hantek6022<T> {
                 capabilities,
                 fault,
             })),
-            _ => Err(Error::Protocol(format!("risposta INFO di {} byte", data.len()))),
+            _ => Err(Error::Protocol(format!(
+                "risposta INFO di {} byte",
+                data.len()
+            ))),
         }
     }
 
@@ -187,7 +194,10 @@ impl<T: Transport> Hantek6022<T> {
         let data = self.transport.control_in(req::OVERFLOWS, 0, 0, 2)?;
         match data[..] {
             [lo, hi] => Ok(Some(u16::from_le_bytes([lo, hi]))),
-            _ => Err(Error::Protocol(format!("risposta OVERFLOWS di {} byte", data.len()))),
+            _ => Err(Error::Protocol(format!(
+                "risposta OVERFLOWS di {} byte",
+                data.len()
+            ))),
         }
     }
 
@@ -206,7 +216,8 @@ impl<T: Transport> Hantek6022<T> {
                 rate.0
             )));
         }
-        self.transport.control_out(req::SAMPLE_RATE, 0, 0, &[rate.0])?;
+        self.transport
+            .control_out(req::SAMPLE_RATE, 0, 0, &[rate.0])?;
         self.config.sample_rate = rate;
         Ok(())
     }
@@ -222,7 +233,8 @@ impl<T: Transport> Hantek6022<T> {
     }
 
     pub fn set_channel_mode(&mut self, mode: ChannelMode) -> Result<()> {
-        self.transport.control_out(req::NUM_CHANNELS, 0, 0, &[mode as u8])?;
+        self.transport
+            .control_out(req::NUM_CHANNELS, 0, 0, &[mode as u8])?;
         self.config.mode = mode;
         Ok(())
     }
@@ -251,9 +263,9 @@ impl<T: Transport> Hantek6022<T> {
 
     /// Apre la coda bulk, poi avvia il campionamento.
     pub fn start_stream(&mut self, config: StreamConfig) -> Result<Stream<T::Bulk>> {
-        let mut bulk = self
-            .transport
-            .open_bulk(BULK_EP_IN, config.transfer_size, config.queue_depth)?;
+        let mut bulk =
+            self.transport
+                .open_bulk(BULK_EP_IN, config.transfer_size, config.queue_depth)?;
         // Ogni comando vendor chiude il pacchetto in corso con INPKTEND: il residuo,
         // spesso di lunghezza dispari, sfaserebbe CH1 e CH2.
         bulk.discard_stale(STALE_QUIET)?;
@@ -314,7 +326,8 @@ mod hardware {
         let dev = recover_by_reset().expect("recupero con reset");
         assert_eq!(dev.firmware_version(), FIRMWARE_VERSION);
         drop(dev);
-        let dev = reload_firmware(VID_FIRMWARE, RENUMERATION_TIMEOUT).expect("ricarico del firmware");
+        let dev =
+            reload_firmware(VID_FIRMWARE, RENUMERATION_TIMEOUT).expect("ricarico del firmware");
         assert_eq!(dev.firmware_version(), FIRMWARE_VERSION);
     }
 }

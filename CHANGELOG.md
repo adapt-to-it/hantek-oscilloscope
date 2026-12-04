@@ -6,11 +6,36 @@ Changes in each release of Hantek Oscilloscope. The installers are on the
 ## Unreleased
 
 ### Added
+- `h6022 help`: the full reference of every command and option in a single output, generated
+  from the command definitions; `h6022 help <command>` for one command.
 - `h6022 mcp-proxy`: a stdio MCP server for Claude Code that is never marked as failed when the
   app is not running yet. It lists the tools itself, attaches to a running app or `h6022 serve`,
   or starts `h6022 serve` on the first tool call, and stops it on exit. Register it with
   `claude mcp add h6022 -- h6022 mcp-proxy`.
   Thanks to @universam1 ([#6](https://github.com/adapt-to-it/hantek-oscilloscope/pull/6)).
+- `h6022 tool`: one command for each MCP tool, with the options taken from the same tool
+  definitions, and JSON output. Agents with a shell get decoders, classification, pattern
+  search, recording and live configuration from the CLI. It attaches to the running app or
+  `h6022 serve`, or starts `h6022 serve` for the duration of the command.
+- `h6022 measure --probe1 / --probe2`: probe attenuation, for example 10 with x10 probes.
+
+### Changed
+- Tool descriptions (MCP and `h6022 tool`): every `set_config` field and the recording limits
+  are documented, including the JSON format of `trigger_logic` and `trigger_sequence`.
+- MCP server: measurements, spectrum, analysis, decoders, `find_pattern`, export and the end
+  of a recording run off the async threads. The server has two of them, shared with the
+  display WebSocket: two long `measure` calls on 1M-sample records used to stall every other
+  request for up to 650 ms, now 20 ms as at rest.
+- Desktop app: starting and stopping a recording no longer runs on the window thread.
+- `h6022 mcp-proxy` forwards tool calls in parallel: a long `measure` no longer holds back a
+  `device_status` (2 s before, 7 ms now). `capture` with the app open streams the CSV instead of
+  loading it into memory.
+- `h6022 info`, `capture` and `measure` work while the app or `h6022 serve` is open: they go
+  through the server instead of failing on the busy USB device, and restore its settings
+  afterwards. `bench` and `eeprom` explain that the device is in use.
+- `h6022 measure` in normal mode explains that no edge crossed the trigger level when no frame
+  arrives, instead of a bare timeout.
+- README: the MCP section becomes "Use with AI agents", with the CLI and MCP side by side.
 
 ## 0.2.3
 

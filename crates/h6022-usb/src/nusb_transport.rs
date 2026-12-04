@@ -58,7 +58,12 @@ pub fn reset(vendor_id: u16, product_id: u16) -> Result<()> {
         .map_err(usb_err)?
         .find(|d| d.vendor_id() == vendor_id && d.product_id() == product_id)
         .ok_or(Error::NotFound)?;
-    info.open().wait().map_err(usb_err)?.reset().wait().map_err(usb_err)
+    info.open()
+        .wait()
+        .map_err(usb_err)?
+        .reset()
+        .wait()
+        .map_err(usb_err)
 }
 
 impl NusbTransport {
@@ -79,7 +84,11 @@ impl NusbTransport {
         // Su macOS il FX2 senza firmware può risultare non configurato: senza configurazione
         // l'interfaccia 0 non esiste. Su Windows la configura WinUSB e nusb non la cambia.
         #[cfg(not(windows))]
-        if device.active_configuration().map(|c| c.configuration_value()) != Ok(1) {
+        if device
+            .active_configuration()
+            .map(|c| c.configuration_value())
+            != Ok(1)
+        {
             device.set_configuration(1).wait().map_err(usb_err)?;
         }
         let interface = device.claim_interface(0).wait().map_err(usb_err)?;
@@ -103,7 +112,10 @@ impl Transport for NusbTransport {
             index,
             data,
         };
-        self.interface.control_out(setup, CONTROL_TIMEOUT).wait().map_err(transfer_err)
+        self.interface
+            .control_out(setup, CONTROL_TIMEOUT)
+            .wait()
+            .map_err(transfer_err)
     }
 
     fn control_in(&self, request: u8, value: u16, index: u16, len: u16) -> Result<Vec<u8>> {
@@ -115,11 +127,22 @@ impl Transport for NusbTransport {
             index,
             length: len,
         };
-        self.interface.control_in(setup, CONTROL_TIMEOUT).wait().map_err(transfer_err)
+        self.interface
+            .control_in(setup, CONTROL_TIMEOUT)
+            .wait()
+            .map_err(transfer_err)
     }
 
-    fn open_bulk(&self, endpoint: u8, transfer_size: usize, queue_depth: usize) -> Result<NusbBulk> {
-        let mut ep = self.interface.endpoint::<Bulk, In>(endpoint).map_err(usb_err)?;
+    fn open_bulk(
+        &self,
+        endpoint: u8,
+        transfer_size: usize,
+        queue_depth: usize,
+    ) -> Result<NusbBulk> {
+        let mut ep = self
+            .interface
+            .endpoint::<Bulk, In>(endpoint)
+            .map_err(usb_err)?;
         // nusb richiede una lunghezza multipla della dimensione massima del pacchetto.
         let packet = ep.max_packet_size().max(1);
         let size = transfer_size.div_ceil(packet) * packet;

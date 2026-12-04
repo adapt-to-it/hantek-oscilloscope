@@ -127,28 +127,44 @@ pub struct ConfigPatch {
     pub sample_rate_hz: Option<f64>,
     /// 1 o 2.
     pub channels: Option<u8>,
-    /// Portata del canale 1: 5, 2.5, 1 o 0.5.
+    /// Portata del canale 1 in volt: 5, 2.5, 1 o 0.5.
     pub range1_v: Option<f32>,
+    /// Portata del canale 2 in volt: 5, 2.5, 1 o 0.5.
     pub range2_v: Option<f32>,
+    /// Accoppiamento del canale 1.
     pub coupling1: Option<CouplingName>,
+    /// Accoppiamento del canale 2.
     pub coupling2: Option<CouplingName>,
-    /// 1 o 10.
+    /// Attenuazione della sonda sul canale 1: 1 o 10.
     pub probe1: Option<f32>,
+    /// Attenuazione della sonda sul canale 2: 1 o 10.
     pub probe2: Option<f32>,
+    /// auto: frame anche senza trigger; normal: solo frame con trigger; single: un frame con
+    /// trigger, poi stop; roll: nessun trigger, scorrimento continuo.
     pub mode: Option<ModeName>,
+    /// Campioni per canale in ogni frame, da 16 a 16777216. Finestra = campioni / frequenza.
     pub record_length: Option<usize>,
+    /// Frazione del frame prima del punto di trigger, da 0 a 1.
     pub pretrigger: Option<f32>,
     /// 1 o 2.
     pub trigger_source: Option<u8>,
     /// Imposta un trigger a fronte con questa pendenza.
     /// `trigger_slope`, `trigger_logic` e `trigger_sequence` si escludono a vicenda.
     pub trigger_slope: Option<SlopeName>,
-    /// Imposta un trigger logico. Richiede due canali.
+    /// Imposta un trigger logico. Richiede due canali. Oggetto JSON, per esempio
+    /// {"op":"and","ch1":"rising","ch2":"high","other_level_v":1.5}: op and o or; ch1 e ch2
+    /// rising, falling, either, high, low o ignore. Il canale sorgente usa `trigger_level_v`,
+    /// l'altro `other_level_v`.
     pub trigger_logic: Option<LogicTrigger>,
-    /// Imposta un trigger A → B. Richiede due canali.
+    /// Imposta un trigger A → B. Richiede due canali. Oggetto JSON, per esempio
+    /// {"slope_a":"rising","slope_b":"falling","other_level_v":1.5,"delay_s":0.001}: fronte A
+    /// sul canale sorgente, poi il primo fronte B sull'altro canale almeno `delay_s` dopo.
     pub trigger_sequence: Option<SequenceTrigger>,
+    /// Soglia del trigger in volt, sul canale sorgente.
     pub trigger_level_v: Option<f32>,
+    /// Isteresi in volt attorno alla soglia, contro i falsi trigger del rumore.
     pub trigger_hysteresis_v: Option<f32>,
+    /// Tempo minimo tra due trigger, in secondi.
     pub trigger_holdoff_s: Option<f64>,
 }
 
@@ -296,7 +312,9 @@ pub struct RecordParams {
     pub path: String,
     /// Predefinito dall'estensione del percorso.
     pub format: Option<FormatName>,
+    /// Si ferma da sola dopo questo numero di frame.
     pub max_frames: Option<u64>,
+    /// Si ferma da sola dopo questi secondi.
     pub max_seconds: Option<f64>,
 }
 

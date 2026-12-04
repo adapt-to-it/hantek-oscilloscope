@@ -27,9 +27,19 @@ pub struct ViewSettings {
 
 impl Default for ViewSettings {
     fn default() -> Self {
-        let ch = ChannelSettings { enabled: true, volts_per_div: 1.0, offset_div: 0.0 };
+        let ch = ChannelSettings {
+            enabled: true,
+            volts_per_div: 1.0,
+            offset_div: 0.0,
+        };
         ViewSettings {
-            channels: [ch, ChannelSettings { offset_div: -3.0, ..ch }],
+            channels: [
+                ch,
+                ChannelSettings {
+                    offset_div: -3.0,
+                    ..ch
+                },
+            ],
             time_per_div: 100e-6,
             horizontal_offset: 0.0,
         }
@@ -59,7 +69,9 @@ impl ViewSettings {
             },
             trigger: TriggerConfig {
                 source: Channel::Ch1,
-                kind: TriggerKind::Edge { slope: Slope::Rising },
+                kind: TriggerKind::Edge {
+                    slope: Slope::Rising,
+                },
                 level: 1.5,
                 hysteresis: 0.1,
                 holdoff: 0.0,
@@ -75,14 +87,19 @@ impl ViewSettings {
 
     /// Frequenza, numero di canali, record e portate che servono a questa vista.
     pub fn apply(&self, config: &mut EngineConfig) {
-        let mode = if self.channels[1].enabled { ChannelMode::Dual } else { ChannelMode::Single };
+        let mode = if self.channels[1].enabled {
+            ChannelMode::Dual
+        } else {
+            ChannelMode::Single
+        };
         let (rate, record) = acquisition_for(self.time_per_div, mode);
         config.acquisition.sample_rate = rate;
         config.acquisition.mode = mode;
         config.record_length = record;
         for ch in 0..2 {
             let view = self.channels[ch];
-            config.acquisition.range[ch] = range_for(view.volts_per_div, view.offset_div, config.probe[ch]);
+            config.acquisition.range[ch] =
+                range_for(view.volts_per_div, view.offset_div, config.probe[ch]);
         }
     }
 }

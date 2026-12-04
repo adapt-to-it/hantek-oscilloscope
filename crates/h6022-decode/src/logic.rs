@@ -31,7 +31,11 @@ pub fn digitize(wave: &Waveform, threshold: Option<f32>) -> LogicTrace {
     let m = measure(wave);
     let mid = threshold.unwrap_or((m.vtop + m.vbase) / 2.0);
     let flat = threshold.is_none() && m.vpp < MIN_SWING;
-    let half = if flat { f32::INFINITY } else { (m.vamp.abs() * 0.1).max(MIN_HYSTERESIS) / 2.0 };
+    let half = if flat {
+        f32::INFINITY
+    } else {
+        (m.vamp.abs() * 0.1).max(MIN_HYSTERESIS) / 2.0
+    };
     let (low, high) = (mid - half, mid + half);
     let initial = wave.samples.first().is_some_and(|&v| v > mid);
     let mut level = initial;
@@ -58,8 +62,21 @@ pub fn digitize(wave: &Waveform, threshold: Option<f32>) -> LogicTrace {
 
 impl LogicTrace {
     /// Costruisce una traccia da transizioni note, per i test.
-    pub fn from_transitions(sample_rate: f64, len: usize, initial: bool, transitions: Vec<usize>) -> Self {
-        LogicTrace { sample_rate, t0: 0.0, len, initial, transitions, threshold_low: 0.5, threshold_high: 0.5 }
+    pub fn from_transitions(
+        sample_rate: f64,
+        len: usize,
+        initial: bool,
+        transitions: Vec<usize>,
+    ) -> Self {
+        LogicTrace {
+            sample_rate,
+            t0: 0.0,
+            len,
+            initial,
+            transitions,
+            threshold_low: 0.5,
+            threshold_high: 0.5,
+        }
     }
 
     /// Tempo in secondi del campione `idx`.
@@ -104,8 +121,17 @@ mod tests {
 
     #[test]
     fn square_wave_gives_alternating_transitions() {
-        let samples: Vec<f32> = (0..100).map(|i| if (i / 10) % 2 == 1 { 3.0 } else { 0.0 }).collect();
-        let t = digitize(&Waveform { samples, sample_rate: 1000.0, t0: 0.0 }, None);
+        let samples: Vec<f32> = (0..100)
+            .map(|i| if (i / 10) % 2 == 1 { 3.0 } else { 0.0 })
+            .collect();
+        let t = digitize(
+            &Waveform {
+                samples,
+                sample_rate: 1000.0,
+                t0: 0.0,
+            },
+            None,
+        );
         assert!(!t.initial);
         assert_eq!(t.transitions, vec![10, 20, 30, 40, 50, 60, 70, 80, 90]);
         assert!(t.level_at(15) && !t.level_at(25));
@@ -116,13 +142,27 @@ mod tests {
     fn quantization_noise_has_no_transitions() {
         // Rumore di ±1 passo ADC (40 mV) attorno a zero, come un ingresso scollegato.
         let samples: Vec<f32> = (0..200).map(|i| [0.0, 0.04, -0.04, 0.0][i % 4]).collect();
-        let t = digitize(&Waveform { samples, sample_rate: 1000.0, t0: 0.0 }, None);
+        let t = digitize(
+            &Waveform {
+                samples,
+                sample_rate: 1000.0,
+                t0: 0.0,
+            },
+            None,
+        );
         assert!(t.transitions.is_empty());
     }
 
     #[test]
     fn flat_signal_has_no_transitions() {
-        let t = digitize(&Waveform { samples: vec![1.0; 50], sample_rate: 1.0, t0: 0.0 }, None);
+        let t = digitize(
+            &Waveform {
+                samples: vec![1.0; 50],
+                sample_rate: 1.0,
+                t0: 0.0,
+            },
+            None,
+        );
         assert!(t.transitions.is_empty());
         assert_eq!(t.runs(), vec![(0, 50, t.initial)]);
     }

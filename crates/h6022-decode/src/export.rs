@@ -9,7 +9,11 @@ use crate::{Annotation, LogicTrace};
 /// Value Change Dump con timescale 1 ns. Un segnale `wire 1` per traccia, con il nome dato.
 /// Le annotazioni diventano un segnale `string` "decoder" con il testo all'inizio di ognuna.
 /// Le tracce devono avere la stessa frequenza e lunghezza.
-pub fn write_vcd<W: Write>(mut out: W, traces: &[(&str, &LogicTrace)], annotations: &[Annotation]) -> io::Result<()> {
+pub fn write_vcd<W: Write>(
+    mut out: W,
+    traces: &[(&str, &LogicTrace)],
+    annotations: &[Annotation],
+) -> io::Result<()> {
     check_traces(traces)?;
     if traces.len() + 1 > 94 {
         return Err(invalid("troppi segnali per gli identificativi VCD"));
@@ -93,7 +97,8 @@ pub fn write_sigrok<W: Write>(mut out: W, traces: &[(&str, &LogicTrace)]) -> io:
         }
     }
 
-    let mut meta = String::from("[global]\nsigrok version=0.5.0\n\n[device 1]\ncapturefile=logic-1\n");
+    let mut meta =
+        String::from("[global]\nsigrok version=0.5.0\n\n[device 1]\ncapturefile=logic-1\n");
     meta.push_str(&format!("total probes={}\n", traces.len()));
     meta.push_str(&format!("samplerate={} Hz\n", first.sample_rate));
     for (k, (name, _)) in traces.iter().enumerate() {
@@ -177,7 +182,11 @@ pub fn crc32(data: &[u8]) -> u32 {
         for (i, slot) in t.iter_mut().enumerate() {
             let mut c = i as u32;
             for _ in 0..8 {
-                c = if c & 1 != 0 { 0xEDB8_8320 ^ (c >> 1) } else { c >> 1 };
+                c = if c & 1 != 0 {
+                    0xEDB8_8320 ^ (c >> 1)
+                } else {
+                    c >> 1
+                };
             }
             *slot = c;
         }
@@ -242,12 +251,16 @@ fn to_ns(seconds: f64) -> u64 {
 
 /// Testo senza spazi per i valori VCD e i nomi di variabile.
 fn token(s: &str) -> String {
-    s.chars().map(|c| if c.is_whitespace() { '_' } else { c }).collect()
+    s.chars()
+        .map(|c| if c.is_whitespace() { '_' } else { c })
+        .collect()
 }
 
 /// Valore ini su una sola riga.
 fn ini_value(s: &str) -> String {
-    s.chars().map(|c| if c == '\n' || c == '\r' { ' ' } else { c }).collect()
+    s.chars()
+        .map(|c| if c == '\n' || c == '\r' { ' ' } else { c })
+        .collect()
 }
 
 #[cfg(test)]

@@ -55,7 +55,12 @@ pub struct XyView {
 
 /// Spettro dei canali attivi con `h6022_dsp::spectrum`. Se i bin superano `max_bins`, li riduce
 /// prendendo il massimo in dBV di ogni gruppo di bin consecutivi, così i picchi restano visibili.
-pub fn spectrum_view(frame: &Frame, enabled: [bool; 2], window: WindowName, max_bins: usize) -> SpectrumView {
+pub fn spectrum_view(
+    frame: &Frame,
+    enabled: [bool; 2],
+    window: WindowName,
+    max_bins: usize,
+) -> SpectrumView {
     let window = window_of(window);
     let waves = [
         enabled[0].then_some(&frame.ch1),
@@ -78,7 +83,11 @@ pub fn spectrum_view(frame: &Frame, enabled: [bool; 2], window: WindowName, max_
             })
             .collect();
         let thd_pct = peaks.first().and_then(|p| full.thd_pct(p.frequency));
-        channels[i] = Some(ChannelSpectrum { dbv, peaks, thd_pct });
+        channels[i] = Some(ChannelSpectrum {
+            dbv,
+            peaks,
+            thd_pct,
+        });
     }
     SpectrumView {
         sequence: frame.sequence,
@@ -101,7 +110,11 @@ pub fn xy_view(frame: &Frame, max_points: usize) -> XyView {
     let step = len.div_ceil(max_points.max(1)).max(1);
     XyView {
         sequence: frame.sequence,
-        x: frame.ch1.samples[..len].iter().step_by(step).copied().collect(),
+        x: frame.ch1.samples[..len]
+            .iter()
+            .step_by(step)
+            .copied()
+            .collect(),
         y: ch2.samples[..len].iter().step_by(step).copied().collect(),
     }
 }
@@ -168,7 +181,11 @@ mod tests {
         let v = spectrum_view(&f, [true, false], WindowName::Hann, 10_000);
         let ch = v.channels[0].as_ref().expect("CH1");
         let picco = ch.peaks[0].frequency;
-        assert!((picco - 1_000.0).abs() <= v.bin_hz, "picco {picco} Hz, bin {} Hz", v.bin_hz);
+        assert!(
+            (picco - 1_000.0).abs() <= v.bin_hz,
+            "picco {picco} Hz, bin {} Hz",
+            v.bin_hz
+        );
         assert_eq!(v.sequence, 7);
         assert!(v.channels[1].is_none());
     }
@@ -182,7 +199,11 @@ mod tests {
         let ch = v.channels[0].as_ref().expect("CH1");
         assert!(ch.dbv.len() <= 64, "lunghezza {}", ch.dbv.len());
         // 8192 bin utili (n = 8192), gruppi da ceil(4097/64) = 65.
-        assert!((v.bin_hz - 65.0 * fs / 8192.0).abs() < 1e-6, "bin {}", v.bin_hz);
+        assert!(
+            (v.bin_hz - 65.0 * fs / 8192.0).abs() < 1e-6,
+            "bin {}",
+            v.bin_hz
+        );
         let max_piena = piena.iter().copied().fold(f32::NEG_INFINITY, f32::max);
         let max_ridotta = ch.dbv.iter().copied().fold(f32::NEG_INFINITY, f32::max);
         assert_eq!(max_ridotta, max_piena);
