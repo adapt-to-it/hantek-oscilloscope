@@ -1,6 +1,7 @@
 //! Riga di comando `h6022` per l'oscilloscopio Hantek 6022BE.
 
 mod agent;
+mod guide;
 mod parse;
 mod routed;
 
@@ -159,9 +160,20 @@ struct MeasureArgs {
 
 fn main() -> Result<()> {
     let tools = h6022_server::tools::H6022Mcp::tool_definitions();
-    let matches = Cli::command().subcommand(agent::command(&tools)).get_matches();
-    if let Some((agent::NAME, sub)) = matches.subcommand() {
-        return agent::run(&tools, sub);
+    let root = || {
+        Cli::command()
+            .subcommand(agent::command(&tools))
+            .disable_help_subcommand(true)
+            .subcommand(guide::command())
+    };
+    let matches = root().get_matches();
+    match matches.subcommand() {
+        Some((agent::NAME, sub)) => return agent::run(&tools, sub),
+        Some((guide::NAME, sub)) => {
+            let path: Vec<String> = sub.get_many::<String>("command").into_iter().flatten().cloned().collect();
+            return guide::run(root(), &path);
+        }
+        _ => {}
     }
     let cli = Cli::from_arg_matches(&matches).unwrap_or_else(|e| e.exit());
     // Con l'app o `serve` aperti l'USB è occupato: i comandi passano dal server.

@@ -173,6 +173,9 @@ recordings that span several commands need the app or `h6022 serve` running: a s
 by a single command stops with it, so `start-recording` then waits for `--max-seconds` or
 `--max-frames`.
 
+`h6022 help` prints every command and option in one go, which is the quickest way for an agent
+to learn the CLI; `h6022 help tool measure` prints a single command.
+
 The classic commands `info`, `capture` and `measure` also work while the app is open: they go
 through it, and its settings are restored afterwards. `bench` and `eeprom` need the USB device
 for themselves, so close the app first. Set `H6022_PORT` if the server is not on the default

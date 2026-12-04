@@ -6,6 +6,8 @@ Changes in each release of Hantek Oscilloscope. The installers are on the
 ## Unreleased
 
 ### Added
+- `h6022 help`: the full reference of every command and option in a single output, generated
+  from the command definitions; `h6022 help <command>` for one command.
 - `h6022 mcp-proxy`: a stdio MCP server for Claude Code that is never marked as failed when the
   app is not running yet. It lists the tools itself, attaches to a running app or `h6022 serve`,
   or starts `h6022 serve` on the first tool call, and stops it on exit. Register it with
@@ -18,6 +20,8 @@ Changes in each release of Hantek Oscilloscope. The installers are on the
 - `h6022 measure --probe1 / --probe2`: probe attenuation, for example 10 with x10 probes.
 
 ### Changed
+- Tool descriptions (MCP and `h6022 tool`): every `set_config` field and the recording limits
+  are documented, including the JSON format of `trigger_logic` and `trigger_sequence`.
 - MCP server: measurements, spectrum, analysis, decoders, `find_pattern`, export and the end
   of a recording run off the async threads. The server has two of them, shared with the
   display WebSocket: two long `measure` calls on 1M-sample records used to stall every other
