@@ -4,6 +4,7 @@
   import type { ChannelTrace, CursorPositions, DisplayFrame, DisplayOptions, ViewSettings } from '../types'
   import Tip from '../help/Tip.svelte'
   import { cursorReadout } from './cursors'
+  import { traceColumns } from './trace'
   import { tr } from '../i18n/msg/display'
 
   interface Props {
@@ -291,25 +292,7 @@
       ctx.lineWidth = job.width
       ctx.lineJoin = 'round'
       ctx.beginPath()
-      let prev: { x: number; y: number } | null = null
-      for (let c = 0; c < len; c++) {
-        const lo = trace.min[c]
-        const hi = trace.max[c]
-        // NaN: colonna senza dati, interrompe la traccia.
-        if (Number.isNaN(lo) || Number.isNaN(hi)) {
-          prev = null
-          continue
-        }
-        const x = (c + 0.5) * colW
-        const mid = yOf((lo + hi) / 2)
-        ctx.moveTo(x, yOf(lo))
-        ctx.lineTo(x, yOf(hi))
-        if (prev) {
-          ctx.moveTo(prev.x, prev.y)
-          ctx.lineTo(x, mid)
-        }
-        prev = { x, y: mid }
-      }
+      traceColumns(ctx, trace.min, trace.max, len, colW, yOf)
       ctx.stroke()
     }
     ctx.globalAlpha = 1
