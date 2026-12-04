@@ -54,8 +54,8 @@ enum Command {
         /// Portata del canale 1 in volt: 5, 2.5, 1, 0.5.
         #[arg(long, value_parser = parse_range)]
         range1: VoltageRange,
-        /// Portata del canale 2 in volt: 5, 2.5, 1, 0.5.
-        #[arg(long, value_parser = parse_range)]
+        /// Portata del canale 2 in volt: 5, 2.5, 1, 0.5. Ignorata con un solo canale.
+        #[arg(long, value_parser = parse_range, default_value = "5")]
         range2: VoltageRange,
         /// Campioni per canale.
         #[arg(long)]
@@ -127,8 +127,8 @@ struct MeasureArgs {
     /// Portata del canale 1 in volt: 5, 2.5, 1, 0.5.
     #[arg(long, value_parser = parse_range)]
     range1: VoltageRange,
-    /// Portata del canale 2 in volt: 5, 2.5, 1, 0.5.
-    #[arg(long, value_parser = parse_range)]
+    /// Portata del canale 2 in volt: 5, 2.5, 1, 0.5. Ignorata con un solo canale.
+    #[arg(long, value_parser = parse_range, default_value = "5")]
     range2: VoltageRange,
     /// Campioni per canale in ogni frame.
     #[arg(long, default_value_t = 100_000)]
@@ -139,8 +139,8 @@ struct MeasureArgs {
     /// Livello del trigger in volt.
     #[arg(long, default_value_t = 1.5, allow_negative_numbers = true)]
     trigger_level: f32,
-    /// Sorgente del trigger: 1 o 2.
-    #[arg(long, value_parser = parse_trigger_source)]
+    /// Sorgente del trigger: 1 o 2 (2 richiede --channels 2).
+    #[arg(long, value_parser = parse_trigger_source, default_value = "1")]
     trigger_source: Channel,
     /// Modalità del trigger: auto o normal.
     #[arg(long, value_parser = parse_mode)]
@@ -157,6 +157,31 @@ struct MeasureArgs {
 }
 
 fn main() -> Result<()> {
+    // Uscita troncata (`| head`): println! va in panic sul pipe chiuso. Il messaggio non
+    // si stampa e il panic risale fino a qui, così i Drop (dispositivo, server) girano.
+    let default_hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        if !is_closed_stdout(info.payload()) {
+            default_hook(info);
+        }
+    }));
+    match std::panic::catch_unwind(run) {
+        Ok(result) => result,
+        Err(payload) if is_closed_stdout(payload.as_ref()) => Ok(()),
+        Err(payload) => std::panic::resume_unwind(payload),
+    }
+}
+
+/// Vero per il panic di println! quando stdout non accetta più dati.
+fn is_closed_stdout(payload: &(dyn std::any::Any + Send)) -> bool {
+    let text = payload
+        .downcast_ref::<String>()
+        .map(String::as_str)
+        .or_else(|| payload.downcast_ref::<&str>().copied());
+    text.is_some_and(|t| t.starts_with("failed printing to stdout"))
+}
+
+fn run() -> Result<()> {
     let tools = h6022_server::tools::H6022Mcp::tool_definitions();
     let root = || {
         Cli::command()
@@ -184,6 +209,12 @@ fn main() -> Result<()> {
         .ok()
         .and_then(|p| p.parse().ok())
         .unwrap_or(h6022_server::DEFAULT_PORT);
+    if let Command::Measure(args) = &cli.command
+        && args.trigger_source == Channel::Ch2
+        && args.channels == ChannelMode::Single
+    {
+        bail!("--trigger-source 2 richiede --channels 2");
+    }
     let routed = routed::server_listening(port);
     match cli.command {
         Command::Info if routed => routed::info(port),
