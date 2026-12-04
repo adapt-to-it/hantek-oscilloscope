@@ -3,7 +3,7 @@
 //! ripristinata dopo, anche in caso di errore, così l'interfaccia resta com'era.
 
 use std::fs::File;
-use std::io::{BufWriter, Write};
+use std::io::{BufRead, BufReader, BufWriter, Write};
 use std::net::{SocketAddr, TcpStream};
 use std::path::Path;
 use std::thread;
@@ -20,7 +20,7 @@ use crate::MeasureArgs;
 /// Attesa massima del collegamento TCP che dice se il server è in ascolto.
 const PROBE_TIMEOUT: Duration = Duration::from_millis(300);
 /// Intervallo di controllo dello stato della registrazione di `capture`.
-const CAPTURE_POLL: Duration = Duration::from_millis(200);
+const CAPTURE_POLL: Duration = Duration::from_millis(50);
 /// Attesa massima per la registrazione di `capture`.
 const CAPTURE_TIMEOUT: Duration = Duration::from_secs(30);
 /// Isteresi e pre-trigger usati dalla misura diretta.
@@ -317,11 +317,13 @@ fn wait_recording(client: &Client) -> Result<()> {
 
 /// Riscrive il CSV del server nel formato di `capture` diretto: senza la prima colonna.
 fn rewrite(tmp: &Path, out: &Path) -> Result<()> {
-    let text = std::fs::read_to_string(tmp).with_context(|| format!("lettura di {}", tmp.display()))?;
+    // In streaming: con record lunghi il CSV supera il gigabyte.
+    let input = File::open(tmp).with_context(|| format!("lettura di {}", tmp.display()))?;
     let file = File::create(out).with_context(|| format!("creazione di {}", out.display()))?;
     let mut w = BufWriter::new(file);
-    for line in text.lines() {
-        let rest = line.split_once(',').map_or(line, |(_, rest)| rest);
+    for line in BufReader::new(input).lines() {
+        let line = line.with_context(|| format!("lettura di {}", tmp.display()))?;
+        let rest = line.split_once(',').map_or(line.as_str(), |(_, rest)| rest);
         writeln!(w, "{rest}")?;
     }
     w.flush()?;

@@ -78,6 +78,8 @@ impl Drop for ChildGuard {
 #[derive(Default)]
 struct Upstream {
     client: Option<RunningService<RoleClient, ()>>,
+    /// Cresce a ogni collegamento: una chiamata fallita scarta solo il client che ha usato.
+    generation: u64,
     child: Option<ChildGuard>,
 }
 
@@ -141,6 +143,7 @@ impl Proxy {
             match ().serve(transport).await {
                 Ok(client) => {
                     up.client = Some(client);
+                    up.generation += 1;
                     return Ok(());
                 }
                 Err(_) if up.child.is_some() && start.elapsed() < START_TIMEOUT => {
@@ -152,18 +155,26 @@ impl Proxy {
     }
 
     async fn forward(&self, request: CallToolRequestParams) -> Result<CallToolResponse, String> {
-        let mut up = self.upstream.lock().await;
         let mut last = String::new();
         // Secondo tentativo: il server può essere stato riavviato dopo l'ultima chiamata.
         for _ in 0..2 {
-            self.ensure(&mut up).await?;
-            let client = up.client.as_ref().expect("client collegato");
-            match client.call_tool_once(request.clone()).await {
+            // Il lucchetto copre solo il collegamento: le chiamate procedono in parallelo,
+            // così un `measure` lungo non ferma un `device_status`.
+            let (peer, generation) = {
+                let mut up = self.upstream.lock().await;
+                self.ensure(&mut up).await?;
+                (up.client.as_ref().expect("client collegato").peer().clone(), up.generation)
+            };
+            match peer.call_tool_once(request.clone()).await {
                 Ok(result) => return Ok(result),
                 Err(e @ rmcp::ServiceError::McpError(_)) => return Err(e.to_string()),
                 Err(e) => {
                     last = e.to_string();
-                    up.client = None;
+                    let mut up = self.upstream.lock().await;
+                    // Un'altra chiamata può aver già ricollegato il client: si scarta solo quello usato.
+                    if up.generation == generation {
+                        up.client = None;
+                    }
                 }
             }
         }

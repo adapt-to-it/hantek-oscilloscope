@@ -23,6 +23,9 @@ Changes in each release of Hantek Oscilloscope. The installers are on the
   display WebSocket: two long `measure` calls on 1M-sample records used to stall every other
   request for up to 650 ms, now 20 ms as at rest.
 - Desktop app: starting and stopping a recording no longer runs on the window thread.
+- `h6022 mcp-proxy` forwards tool calls in parallel: a long `measure` no longer holds back a
+  `device_status` (2 s before, 7 ms now). `capture` with the app open streams the CSV instead of
+  loading it into memory.
 - `h6022 info`, `capture` and `measure` work while the app or `h6022 serve` is open: they go
   through the server instead of failing on the busy USB device, and restore its settings
   afterwards. `bench` and `eeprom` explain that the device is in use.
