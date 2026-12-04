@@ -24,7 +24,8 @@ use crate::tools::H6022Mcp;
 /// Attesa massima per l'apertura della porta dopo l'avvio del server.
 const START_TIMEOUT: Duration = Duration::from_secs(20);
 
-/// Come avviare il server quando non risponde nessuno.
+/// Come avviare il server quando non risponde nessuno. Il comando deve fermarsi in modo
+/// pulito alla chiusura del proprio stdin.
 #[derive(Debug, Clone)]
 pub struct SpawnCommand {
     pub program: String,
@@ -38,13 +39,39 @@ pub struct ProxyConfig {
     pub spawn: Option<SpawnCommand>,
 }
 
+/// Attesa massima dello spegnimento pulito del figlio prima di terminarlo a forza.
+const STOP_TIMEOUT: Duration = Duration::from_secs(5);
+
 /// Processo figlio terminato insieme al proxy: libera il dispositivo USB.
-struct ChildGuard(Child);
+///
+/// Il figlio riceve uno stdin in pipe e si ferma quando la pipe si chiude, con lo stesso
+/// spegnimento pulito di SIGINT. La pipe si chiude anche se il proxy viene ucciso, quindi il
+/// figlio non resta orfano con il dispositivo occupato. `kill` solo se non si ferma in tempo:
+/// interrompe lo streaming a metà e lascia il firmware senza risposta.
+struct ChildGuard {
+    child: Child,
+    stdin: Option<std::process::ChildStdin>,
+}
+
+impl ChildGuard {
+    fn new(mut child: Child) -> ChildGuard {
+        let stdin = child.stdin.take();
+        ChildGuard { child, stdin }
+    }
+}
 
 impl Drop for ChildGuard {
     fn drop(&mut self) {
-        let _ = self.0.kill();
-        let _ = self.0.wait();
+        drop(self.stdin.take());
+        let start = Instant::now();
+        while start.elapsed() < STOP_TIMEOUT {
+            if !matches!(self.child.try_wait(), Ok(None)) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let _ = self.child.kill();
+        let _ = self.child.wait();
     }
 }
 
@@ -83,16 +110,16 @@ impl Proxy {
             up.child = None;
             let child = Command::new(&spawn.program)
                 .args(&spawn.args)
-                .stdin(std::process::Stdio::null())
+                .stdin(std::process::Stdio::piped())
                 .stdout(std::process::Stdio::null())
                 .stderr(std::process::Stdio::null())
                 .spawn()
                 .map_err(|e| format!("Avvio del server ({}) non riuscito: {e}", spawn.program))?;
-            up.child = Some(ChildGuard(child));
+            up.child = Some(ChildGuard::new(child));
             let start = Instant::now();
             while !self.port_open() {
-                if let Some(ChildGuard(child)) = up.child.as_mut()
-                    && let Ok(Some(status)) = child.try_wait()
+                if let Some(guard) = up.child.as_mut()
+                    && let Ok(Some(status)) = guard.child.try_wait()
                 {
                     up.child = None;
                     return Err(format!(
