@@ -74,6 +74,7 @@
   let status = $state<Status | null>(null)
   let frame = $state<DisplayFrame | null>(null)
   let acq = $state<AcquisitionSettings | null>(null)
+  const pending = { acq: 0, view: 0, tools: 0 }
   let measures = $state<MeasureSnapshot | null>(null)
   let display = $state<DisplayOptions>({ mode: 'time', window: 'flatTop', logFrequency: false, persistence: false, cursors: 'off', cursorChannel: 0 })
   let spectrum = $state<SpectrumData | null>(null)
@@ -110,11 +111,14 @@
     if (!view) return
     const previous = view
     view = next
+    pending.view++
     try {
       await api.setView(next)
     } catch (e) {
       view = previous
       showError(tr('viewNotApplied', { error: String(e) }))
+    } finally {
+      pending.view--
     }
   }
 
@@ -161,11 +165,32 @@
     if (!acq) return
     const previous = acq
     acq = next
+    pending.acq++
     try {
       await api.setAcquisition(next)
     } catch (e) {
       acq = previous
       showError(tr('acqNotApplied', { error: String(e) }))
+    } finally {
+      pending.acq--
+    }
+  }
+
+  /** Allinea la UI alle modifiche arrivate da MCP/CLI, senza toccare quelle in corso. */
+  async function syncRemote() {
+    if (!acq || !view) return
+    const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
+    if (pending.acq === 0) {
+      const remote = await api.getAcquisition()
+      if (pending.acq === 0 && !same(remote, acq)) acq = remote
+    }
+    if (pending.view === 0) {
+      const remote = await api.getView()
+      if (pending.view === 0 && !same(remote, view)) view = remote
+    }
+    if (pending.tools === 0) {
+      const remote = await api.getTools()
+      if (pending.tools === 0 && !same(remote, tools)) tools = remote
     }
   }
 
@@ -213,11 +238,14 @@
     const previous = tools
     tools = next
     if (next.math !== 'off') lastMath = next.math
+    pending.tools++
     try {
       await api.setTools(next)
     } catch (e) {
       tools = previous
       showError(tr('toolsNotApplied', { error: String(e) }))
+    } finally {
+      pending.tools--
     }
   }
 
@@ -262,6 +290,7 @@
       }
       lastPoll = now
       status = next
+      await syncRemote()
     } catch (e) {
       showError(tr('engineStatusUnavailable', { error: String(e) }))
     }

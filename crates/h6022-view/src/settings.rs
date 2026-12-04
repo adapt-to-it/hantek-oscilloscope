@@ -4,7 +4,7 @@ use h6022_core::{EngineConfig, Slope, TriggerConfig, TriggerKind, TriggerMode};
 use h6022_usb::{AcquisitionConfig, Channel, ChannelMode, Coupling, SampleRate, VoltageRange};
 use serde::{Deserialize, Serialize};
 
-use crate::timebase::{DIVISIONS_X, acquisition_for, range_for};
+use crate::timebase::{DIVISIONS_X, acquisition_for, range_for, time_steps, volt_steps};
 use crate::trace::Viewport;
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -85,6 +85,48 @@ impl ViewSettings {
         config
     }
 
+    /// Allinea la vista a una configurazione cambiata da fuori (MCP, CLI). Se `apply` darebbe
+    /// già la stessa acquisizione, la vista resta; altrimenti deriva canali, base dei tempi e
+    /// volt/div dalla configurazione, dove esiste un valore della scala che li riproduce.
+    pub fn reconciled(&self, config: &EngineConfig) -> ViewSettings {
+        let mut expected = *config;
+        self.apply(&mut expected);
+        let a = &config.acquisition;
+        let e = &expected.acquisition;
+        if a.sample_rate == e.sample_rate
+            && a.mode == e.mode
+            && a.range == e.range
+            && config.record_length == expected.record_length
+        {
+            return *self;
+        }
+        let mut next = *self;
+        next.channels[1].enabled = a.mode == ChannelMode::Dual;
+        let window =
+            config.record_length as f64 / f64::from(a.sample_rate.hz()) / f64::from(DIVISIONS_X);
+        if let Some(t) = time_steps()
+            .iter()
+            .copied()
+            .min_by(|x, y| (x - window).abs().total_cmp(&(y - window).abs()))
+        {
+            next.time_per_div = t;
+        }
+        for ch in 0..2 {
+            let view = self.channels[ch];
+            if range_for(view.volts_per_div, view.offset_div, config.probe[ch]) == a.range[ch] {
+                continue;
+            }
+            if let Some(v) = volt_steps()
+                .iter()
+                .copied()
+                .rfind(|&v| range_for(v, view.offset_div, config.probe[ch]) == a.range[ch])
+            {
+                next.channels[ch].volts_per_div = v;
+            }
+        }
+        next
+    }
+
     /// Frequenza, numero di canali, record e portate che servono a questa vista.
     pub fn apply(&self, config: &mut EngineConfig) {
         let mode = if self.channels[1].enabled {
@@ -101,5 +143,30 @@ impl ViewSettings {
             config.acquisition.range[ch] =
                 range_for(view.volts_per_div, view.offset_div, config.probe[ch]);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reconciled_keeps_view_when_config_is_its_own() {
+        let view = ViewSettings::default();
+        assert_eq!(view.reconciled(&view.initial_config()), view);
+    }
+
+    #[test]
+    fn reconciled_follows_external_config() {
+        let view = ViewSettings::default();
+        let mut config = view.initial_config();
+        config.acquisition.mode = ChannelMode::Single;
+        config.acquisition.sample_rate = SampleRate::nearest(4e6);
+        config.record_length = 8000;
+        config.acquisition.range[0] = VoltageRange::V0_5;
+        let next = view.reconciled(&config);
+        assert!(!next.channels[1].enabled);
+        assert_eq!(next.time_per_div, 2e-4);
+        assert_eq!(next.channels[0].volts_per_div, 0.1);
     }
 }

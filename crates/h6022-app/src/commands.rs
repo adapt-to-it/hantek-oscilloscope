@@ -73,7 +73,10 @@ pub fn status(state: State<'_, AppState>) -> Status {
 
 #[tauri::command]
 pub fn get_view(state: State<'_, AppState>) -> ViewSettings {
-    *state.view.lock().unwrap()
+    let config = state.engine.config();
+    let mut view = state.view.lock().unwrap();
+    *view = view.reconciled(&config);
+    *view
 }
 
 /// Applica la vista alla configurazione del motore. Se il motore la rifiuta, la vista resta quella di prima.
