@@ -13,6 +13,7 @@ function status(over: Partial<Status> = {}): Status {
     sampleRateMeasuredHz: 48e6,
     recordLength: 4096,
     server: 'MCP http://127.0.0.1:7878',
+    recording: null,
     ...over,
   }
 }

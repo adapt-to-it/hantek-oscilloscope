@@ -29,6 +29,8 @@
   import { MeasureHistory } from './lib/measures/history'
   import { formatHz } from './lib/shell/format'
   import { tr } from './lib/i18n/msg/display'
+  import { tr as trRec } from './lib/i18n/msg/decoder'
+  import { fileName } from './lib/shell/controls/file'
   import TopBar from './lib/shell/TopBar.svelte'
   import ControlPanel from './lib/shell/ControlPanel.svelte'
   import Footer from './lib/shell/Footer.svelte'
@@ -74,7 +76,10 @@
   let status = $state<Status | null>(null)
   let frame = $state<DisplayFrame | null>(null)
   let acq = $state<AcquisitionSettings | null>(null)
-  const pending = { acq: 0, view: 0, tools: 0 }
+  /** Modifiche locali in volo e modifiche iniziate in tutto: una lettura periodica partita prima
+   *  di una modifica non deve sovrascriverla, anche se la modifica è già finita. */
+  const pending = { acq: 0, view: 0 }
+  const edits = { acq: 0, view: 0 }
   let measures = $state<MeasureSnapshot | null>(null)
   let display = $state<DisplayOptions>({ mode: 'time', window: 'flatTop', logFrequency: false, persistence: false, cursors: 'off', cursorChannel: 0 })
   let spectrum = $state<SpectrumData | null>(null)
@@ -112,6 +117,7 @@
     const previous = view
     view = next
     pending.view++
+    edits.view++
     try {
       await api.setView(next)
     } catch (e) {
@@ -166,6 +172,7 @@
     const previous = acq
     acq = next
     pending.acq++
+    edits.acq++
     try {
       await api.setAcquisition(next)
     } catch (e) {
@@ -176,21 +183,48 @@
     }
   }
 
-  /** Allinea la UI alle modifiche arrivate da MCP/CLI, senza toccare quelle in corso. */
+  /** Allinea la UI alle modifiche arrivate da MCP/CLI. Scarta la lettura se nel frattempo è
+   *  iniziata una modifica locale: il valore letto potrebbe precederla. Filtro e matematica non
+   *  si impostano da fuori, quindi non si rileggono. */
   async function syncRemote() {
     if (!acq || !view) return
     const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
     if (pending.acq === 0) {
+      const before = edits.acq
       const remote = await api.getAcquisition()
-      if (pending.acq === 0 && !same(remote, acq)) acq = remote
+      if (pending.acq === 0 && edits.acq === before && !same(remote, acq)) acq = remote
     }
     if (pending.view === 0) {
+      const before = edits.view
       const remote = await api.getView()
-      if (pending.view === 0 && !same(remote, view)) view = remote
+      if (pending.view === 0 && edits.view === before && !same(remote, view)) view = remote
     }
-    if (pending.tools === 0) {
-      const remote = await api.getTools()
-      if (pending.tools === 0 && !same(remote, tools)) tools = remote
+  }
+
+  /** Registrazione avviata da questa finestra: al limite raggiunto la chiude App, anche con la
+   *  scheda Strumenti chiusa. Quelle avviate da un agente le chiude l'agente. */
+  let ownRecording: string | null = null
+  let finishing = false
+
+  function onRecording(r: RecordingView | null) {
+    recording = r
+    ownRecording = r?.running ? r.path : null
+  }
+
+  async function syncRecording(r: RecordingView | null) {
+    recording = r
+    if (r?.path !== ownRecording) ownRecording = null
+    if (!r || r.running || ownRecording === null || finishing) return
+    finishing = true
+    try {
+      const summary = await api.stopRecording()
+      recording = { ...r, frames: summary.frames }
+      showNotice(trRec('savedRecording', { name: fileName(summary.path), frames: summary.frames }))
+    } catch {
+      // Già chiusa altrove (Stop premuto o stop_recording da MCP).
+    } finally {
+      ownRecording = null
+      finishing = false
     }
   }
 
@@ -238,14 +272,11 @@
     const previous = tools
     tools = next
     if (next.math !== 'off') lastMath = next.math
-    pending.tools++
     try {
       await api.setTools(next)
     } catch (e) {
       tools = previous
       showError(tr('toolsNotApplied', { error: String(e) }))
-    } finally {
-      pending.tools--
     }
   }
 
@@ -290,6 +321,7 @@
       }
       lastPoll = now
       status = next
+      await syncRecording(next.recording)
       await syncRemote()
     } catch (e) {
       showError(tr('engineStatusUnavailable', { error: String(e) }))
@@ -349,7 +381,7 @@
         {:else if display.mode === 'xy'}
           <XyView data={xy} {view} />
         {:else}
-          <Scope {frame} {view} {display} {cursors} oncursors={(c) => (cursors = c)} {triggerLevel} frequencies={[measures?.channels[0]?.frequency ?? null, measures?.channels[1]?.frequency ?? null]} oncolumns={onColumns} onoffset={onOffset} ontriggerlevel={onTriggerLevel} />
+          <Scope {frame} {view} {display} {cursors} oncursors={(c) => (cursors = c)} {triggerLevel} triggerSource={acq?.triggerSource === 2 ? 1 : 0} frequencies={[measures?.channels[0]?.frequency ?? null, measures?.channels[1]?.frequency ?? null]} oncolumns={onColumns} onoffset={onOffset} ontriggerlevel={onTriggerLevel} />
         {/if}
         {#if decoder.enabled && display.mode === 'time'}
           <DecoderStrip
@@ -377,7 +409,7 @@
           ontools={applyTools}
           {info}
           {recording}
-          onrecording={(r) => (recording = r)}
+          onrecording={onRecording}
           onchange={applyView}
           onacq={applyAcq}
           ondecoder={applyDecoder}

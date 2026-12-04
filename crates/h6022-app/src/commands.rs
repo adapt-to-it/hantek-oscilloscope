@@ -20,9 +20,9 @@ use h6022_view::trace::encode_display;
 use h6022_server::api::{RecordParams, RecordSummaryView, RecordingView};
 use h6022_server::api_decode::{ExportParams, ExportView};
 use h6022_server::decode_tools::export_view;
-use h6022_server::tools::{record_summary_view, recording_view, start_recorder};
+use h6022_server::tools::{begin_recording, record_summary_view, recording_view};
 
-use crate::state::AppState;
+use crate::state::{AppState, current_view};
 
 /// Intervallo minimo tra due frame inviati al display (circa 60 al secondo).
 pub const DISPLAY_INTERVAL_MS: u64 = 16;
@@ -43,6 +43,8 @@ pub struct Status {
     pub sample_rate_measured_hz: f64,
     pub record_length: usize,
     pub server: String,
+    /// Registrazione in corso o finita per limite, avviata dall'app o da un agente MCP.
+    pub recording: Option<RecordingView>,
 }
 
 #[tauri::command]
@@ -68,22 +70,27 @@ pub fn status(state: State<'_, AppState>) -> Status {
         sample_rate_measured_hz: stats.sample_rate_measured,
         record_length: config.record_length,
         server: state.server_status.lock().unwrap().clone(),
+        // `running` diventa false quando scatta un limite: il file resta aperto fino allo stop.
+        recording: state
+            .recorder
+            .lock()
+            .unwrap()
+            .as_ref()
+            .map(|r| recording_view(r.status())),
     }
 }
 
 #[tauri::command]
 pub fn get_view(state: State<'_, AppState>) -> ViewSettings {
-    let config = state.engine.config();
-    let mut view = state.view.lock().unwrap();
-    *view = view.reconciled(&config);
-    *view
+    current_view(&state.view, &state.engine)
 }
 
 /// Applica la vista alla configurazione del motore. Se il motore la rifiuta, la vista resta quella di prima.
 #[tauri::command]
 pub fn set_view(state: State<'_, AppState>, view: ViewSettings) -> Result<(), String> {
+    let previous = current_view(&state.view, &state.engine);
     let mut config = state.engine.config();
-    view.apply(&mut config);
+    view.apply_changes(&previous, &mut config);
     state.engine.set_config(config).map_err(|e| e.to_string())?;
     *state.view.lock().unwrap() = view;
     Ok(())
@@ -95,8 +102,11 @@ pub fn run_command(state: State<'_, AppState>, command: String) -> Result<(), St
     let mut previous = state.previous_mode.lock().unwrap();
     match command.as_str() {
         "run" => {
-            if let Some(mode) = previous.take() {
-                let mut config = state.engine.config();
+            // Il modo salvato vale solo se nessuno, per esempio un agente MCP, ha lasciato Single.
+            let mut config = state.engine.config();
+            if let Some(mode) = previous.take()
+                && config.mode == TriggerMode::Single
+            {
                 config.mode = mode;
                 state.engine.set_config(config).map_err(|e| e.to_string())?;
             }
@@ -129,6 +139,7 @@ pub fn subscribe_display(state: State<'_, AppState>, channel: Channel<InvokeResp
     let current = state.display_generation.clone();
     let frames = state.engine.subscribe();
     let view = state.view.clone();
+    let engine = state.engine.clone();
     let tools = state.tools.clone();
     let columns = state.columns.clone();
     thread::spawn(move || {
@@ -150,7 +161,7 @@ pub fn subscribe_display(state: State<'_, AppState>, channel: Channel<InvokeResp
                 thread::sleep(wait);
             }
             last = Instant::now();
-            let settings = *view.lock().unwrap();
+            let settings = current_view(&view, &engine);
             let enabled = [settings.channels[0].enabled, settings.channels[1].enabled];
             let tool = *tools.lock().unwrap();
             let frame = filtered(&frame, &tool.filter);
@@ -188,9 +199,15 @@ pub fn set_acquisition(
     settings: AcquisitionSettings,
 ) -> Result<(), String> {
     let mut config = state.engine.config();
+    let probe = config.probe;
     settings.apply(&mut config)?;
-    // La sonda cambia la portata necessaria: la vista la ricalcola.
-    state.view.lock().unwrap().apply(&mut config);
+    // La sonda cambia la portata necessaria: la vista la ricalcola, solo sui canali toccati.
+    let view = current_view(&state.view, &state.engine);
+    for (ch, before) in probe.into_iter().enumerate() {
+        if config.probe[ch] != before {
+            view.apply_range(ch, &mut config);
+        }
+    }
     state.engine.set_config(config).map_err(|e| e.to_string())
 }
 
@@ -198,7 +215,7 @@ pub fn set_acquisition(
 #[tauri::command(async)]
 pub fn measurements(state: State<'_, AppState>) -> Option<MeasureSnapshot> {
     let frame = state.engine.latest_frame()?;
-    let view = *state.view.lock().unwrap();
+    let view = current_view(&state.view, &state.engine);
     let enabled = [view.channels[0].enabled, view.channels[1].enabled];
     if let Some((on, cached)) = &state.analysis.lock().unwrap().measures
         && *on == enabled
@@ -219,7 +236,7 @@ pub const XY_POINTS: usize = 4096;
 #[tauri::command(async)]
 pub fn spectrum(state: State<'_, AppState>, window: WindowName) -> Option<SpectrumView> {
     let frame = state.engine.latest_frame()?;
-    let view = *state.view.lock().unwrap();
+    let view = current_view(&state.view, &state.engine);
     let enabled = [view.channels[0].enabled, view.channels[1].enabled];
     if let Some((on, win, cached)) = &state.analysis.lock().unwrap().spectrum
         && *on == enabled
@@ -270,17 +287,7 @@ pub fn start_recording(
     params: RecordParams,
 ) -> Result<RecordingView, String> {
     let mut slot = state.recorder.lock().unwrap();
-    if let Some(old) = slot.take() {
-        if old.status().running {
-            *slot = Some(old);
-            return Err("registrazione già attiva".into());
-        }
-        let _ = old.stop();
-    }
-    let recorder = start_recorder(&state.engine, params).map_err(|e| e.message.to_string())?;
-    let view = recording_view(recorder.status());
-    *slot = Some(recorder);
-    Ok(view)
+    begin_recording(&mut slot, &state.engine, params).map_err(|e| e.message.to_string())
 }
 
 /// Ferma la registrazione e restituisce il riepilogo.
@@ -296,17 +303,6 @@ pub fn stop_recording(state: State<'_, AppState>) -> Result<RecordSummaryView, S
         .stop()
         .map(record_summary_view)
         .map_err(|e| e.to_string())
-}
-
-/// Stato della registrazione; `None` se non ne è stata avviata una.
-#[tauri::command]
-pub fn recording_status(state: State<'_, AppState>) -> Option<RecordingView> {
-    state
-        .recorder
-        .lock()
-        .unwrap()
-        .as_ref()
-        .map(|r| recording_view(r.status()))
 }
 
 /// Esporta il frame più recente in vcd o sr con i parametri dello strumento MCP `export_logic`.

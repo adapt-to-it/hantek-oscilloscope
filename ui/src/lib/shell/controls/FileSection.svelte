@@ -1,18 +1,20 @@
 <script lang="ts">
   // Corpo della sezione File: registrazione dei frame su disco ed export del logic analyzer.
   import type { DecoderSettings, ExportFormat, RecordFormat, RecordingView } from '../../types'
-  import { exportLogic, recordingStatus, startRecording, stopRecording } from '../../api'
+  import { exportLogic, startRecording, stopRecording } from '../../api'
   import { tr } from '../../i18n/msg/decoder'
   import { defaultFileName, fileName, formatBytes, limitOptions, recordingLabel } from './file'
 
   interface Props {
     decoder: DecoderSettings
+    /** Registrazione letta da App con lo stato: anche quelle avviate da un agente MCP. */
+    recording: RecordingView | null
+    /** Avvio e arresto da qui: App la segna come propria e la chiude al limite raggiunto. */
     onrecording?: (r: RecordingView | null) => void
   }
 
-  let { decoder, onrecording }: Props = $props()
+  let { decoder, recording, onrecording }: Props = $props()
 
-  const POLL_MS = 500
   const RECORD_FORMATS: readonly { value: RecordFormat; label: string }[] = [
     { value: 'csv', label: 'CSV' },
     { value: 'npy', label: 'NPY' },
@@ -26,10 +28,8 @@
 
   let recFormat = $state<RecordFormat>('csv')
   let limit = $state('manual')
-  let status = $state<RecordingView | null>(null)
   let recError = $state('')
   let recSaved = $state('')
-  let polling = false
   let stopping = false
 
   let exportFormat = $state<ExportFormat>('vcd')
@@ -37,21 +37,10 @@
   let exportError = $state('')
   let exportSaved = $state('')
 
-  const running = $derived(status?.running === true)
+  const running = $derived(recording?.running === true)
   const maxSeconds = $derived(limitOptions().find((l) => l.key === limit)?.seconds ?? null)
   const decodeAvailable = $derived(exportFormat === 'vcd' && decoder.enabled)
   const decodeIncluded = $derived(decodeAvailable && includeDecode)
-
-  $effect(() => {
-    if (!running) return
-    const id = setInterval(poll, POLL_MS)
-    return () => clearInterval(id)
-  })
-
-  function setStatus(r: RecordingView | null) {
-    status = r
-    onrecording?.(r)
-  }
 
   async function start() {
     recError = ''
@@ -63,41 +52,24 @@
         max_frames: null,
         max_seconds: maxSeconds,
       })
-      setStatus(view)
+      onrecording?.(view)
     } catch (e) {
       recError = String(e)
     }
   }
 
-  async function finish(current: RecordingView) {
-    if (stopping) return
+  async function stop() {
+    if (stopping || !recording) return
+    const current = recording
     stopping = true
     try {
       const summary = await stopRecording()
-      setStatus({ ...current, running: false, frames: summary.frames })
+      onrecording?.({ ...current, running: false, frames: summary.frames })
       recSaved = tr('savedRecording', { name: fileName(summary.path), frames: summary.frames })
     } catch (e) {
       recError = String(e)
     } finally {
       stopping = false
-    }
-  }
-
-  async function stop() {
-    if (status) await finish(status)
-  }
-
-  async function poll() {
-    if (polling) return
-    polling = true
-    try {
-      const s = await recordingStatus()
-      setStatus(s)
-      if (s !== null && !s.running) await finish(s)
-    } catch (e) {
-      recError = String(e)
-    } finally {
-      polling = false
     }
   }
 
@@ -140,7 +112,7 @@
     {:else}
       <button class="btn run" onclick={start}>{tr('record')}</button>
     {/if}
-    <span class="mono" style="font-size:13px;color:#c3cad4">{recordingLabel(status)}</span>
+    <span class="mono" style="font-size:13px;color:#c3cad4">{recordingLabel(recording)}</span>
   </div>
   {#if recError}
     <div style="font-size:13px;color:#ff6b6b">{recError}</div>

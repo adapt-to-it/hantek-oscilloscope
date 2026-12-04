@@ -167,6 +167,6 @@
       <DecoderSection {decoder} {ondecoder} />
     </div>
   {:else}
-    <ToolsTab {view} {decoder} {tools} {ontools} {onrecording} mode={display.mode} />
+    <ToolsTab {view} {decoder} {tools} {ontools} {recording} {onrecording} mode={display.mode} />
   {/if}
 </div>

@@ -80,10 +80,6 @@ export function stopRecording(): Promise<RecordSummaryView> {
   return invoke<RecordSummaryView>('stop_recording')
 }
 
-/** `null` se non è stata avviata una registrazione. `running` diventa false quando scatta un limite. */
-export function recordingStatus(): Promise<RecordingView | null> {
-  return invoke<RecordingView | null>('recording_status')
-}
 
 /** Rifiutata se non c'è ancora un frame o se il file esiste già. */
 export function exportLogic(params: ExportParams): Promise<ExportView> {

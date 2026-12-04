@@ -129,6 +129,37 @@ impl ViewSettings {
 
     /// Frequenza, numero di canali, record e portate che servono a questa vista.
     pub fn apply(&self, config: &mut EngineConfig) {
+        self.apply_timebase(config);
+        for ch in 0..2 {
+            self.apply_range(ch, config);
+        }
+    }
+
+    /// Come `apply`, ma solo per ciò che cambia rispetto a `previous`: base dei tempi e CH2
+    /// decidono frequenza, canali e record; V/div e offset di un canale la sua portata. Il resto
+    /// della configurazione, magari impostato da MCP o CLI, resta com'è.
+    pub fn apply_changes(&self, previous: &ViewSettings, config: &mut EngineConfig) {
+        if self.time_per_div != previous.time_per_div
+            || self.channels[1].enabled != previous.channels[1].enabled
+        {
+            self.apply_timebase(config);
+        }
+        for ch in 0..2 {
+            let (now, before) = (self.channels[ch], previous.channels[ch]);
+            if now.volts_per_div != before.volts_per_div || now.offset_div != before.offset_div {
+                self.apply_range(ch, config);
+            }
+        }
+    }
+
+    /// Portata di `ch` per V/div, offset e sonda correnti.
+    pub fn apply_range(&self, ch: usize, config: &mut EngineConfig) {
+        let view = self.channels[ch];
+        config.acquisition.range[ch] =
+            range_for(view.volts_per_div, view.offset_div, config.probe[ch]);
+    }
+
+    fn apply_timebase(&self, config: &mut EngineConfig) {
         let mode = if self.channels[1].enabled {
             ChannelMode::Dual
         } else {
@@ -138,11 +169,6 @@ impl ViewSettings {
         config.acquisition.sample_rate = rate;
         config.acquisition.mode = mode;
         config.record_length = record;
-        for ch in 0..2 {
-            let view = self.channels[ch];
-            config.acquisition.range[ch] =
-                range_for(view.volts_per_div, view.offset_div, config.probe[ch]);
-        }
     }
 }
 
@@ -168,5 +194,28 @@ mod tests {
         assert!(!next.channels[1].enabled);
         assert_eq!(next.time_per_div, 2e-4);
         assert_eq!(next.channels[0].volts_per_div, 0.1);
+    }
+
+    /// Cambiare i V/div non deve riportare frequenza e record a quelli della base dei tempi.
+    #[test]
+    fn apply_changes_keeps_external_timebase() {
+        let view = ViewSettings::default();
+        let mut config = view.initial_config();
+        config.acquisition.sample_rate = SampleRate::nearest(16e6);
+        config.record_length = 1000;
+        let mut next = view;
+        next.channels[0].volts_per_div = 0.1;
+        next.apply_changes(&view, &mut config);
+        assert_eq!(config.acquisition.sample_rate, SampleRate::nearest(16e6));
+        assert_eq!(config.record_length, 1000);
+        assert_eq!(config.acquisition.range[0], range_for(0.1, 0.0, 1.0));
+        assert_eq!(config.acquisition.range[1], VoltageRange::V5);
+
+        let mut slower = next;
+        slower.time_per_div = 1e-3;
+        slower.apply_changes(&next, &mut config);
+        let (rate, record) = acquisition_for(1e-3, ChannelMode::Dual);
+        assert_eq!(config.acquisition.sample_rate, rate);
+        assert_eq!(config.record_length, record);
     }
 }
