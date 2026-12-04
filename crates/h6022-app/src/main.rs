@@ -52,11 +52,12 @@ fn main() {
     let view = ViewSettings::default();
     let engine = Engine::start(source, view.initial_config()).expect("avvio del motore");
 
+    let recorder = h6022_server::RecorderSlot::default();
     let (server, server_status) = if with_server {
         let config = h6022_server::ServerConfig {
             addr: std::net::SocketAddr::from(([127, 0, 0, 1], port)),
         };
-        match h6022_server::spawn(engine.clone(), name, config) {
+        match h6022_server::spawn_with(engine.clone(), name, config, recorder.clone()) {
             Ok(server) => {
                 let status = format!("MCP http://{}/mcp", server.addr());
                 (Some(server), status)
@@ -79,7 +80,7 @@ fn main() {
         previous_mode: Mutex::new(None),
         server: Mutex::new(server),
         server_status: Mutex::new(server_status),
-        recorder: Mutex::new(None),
+        recorder,
     };
 
     let app = tauri::Builder::default()
@@ -102,7 +103,6 @@ fn main() {
             commands::decode,
             commands::start_recording,
             commands::stop_recording,
-            commands::recording_status,
             commands::export_logic,
             commands::get_tools,
             commands::set_tools,

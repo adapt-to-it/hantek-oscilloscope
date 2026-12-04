@@ -1,25 +1,24 @@
 //! Avvio del server: runtime tokio su un thread proprio, router axum.
 
 use std::net::{SocketAddr, TcpListener as StdTcpListener};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 
 use axum::routing::get;
 use axum::{Extension, Json, Router};
 use h6022_core::EngineHandle;
-use h6022_record::Recorder;
 use rmcp::transport::streamable_http_server::session::local::LocalSessionManager;
 use rmcp::transport::streamable_http_server::{StreamableHttpServerConfig, StreamableHttpService};
 use tokio_util::sync::CancellationToken;
 
 use crate::tools::H6022Mcp;
-use crate::{AppState, ServerConfig, ws};
+use crate::{AppState, RecorderSlot, ServerConfig, ws};
 
 pub struct ServerHandle {
     addr: SocketAddr,
     cancel: CancellationToken,
     thread: Option<JoinHandle<()>>,
-    recorder: Arc<Mutex<Option<Recorder>>>,
+    recorder: RecorderSlot,
 }
 
 /// Fa il bind su `config.addr` prima di restituire: un errore di porta occupata arriva qui.
@@ -29,11 +28,21 @@ pub fn spawn(
     source: &'static str,
     config: ServerConfig,
 ) -> anyhow::Result<ServerHandle> {
+    spawn_with(engine, source, config, RecorderSlot::default())
+}
+
+/// Come `spawn`, con la registrazione in `recorder`: chi la condivide (l'app) vede quelle
+/// avviate da MCP e viceversa.
+pub fn spawn_with(
+    engine: EngineHandle,
+    source: &'static str,
+    config: ServerConfig,
+    recorder: RecorderSlot,
+) -> anyhow::Result<ServerHandle> {
     let listener = StdTcpListener::bind(config.addr)?;
     listener.set_nonblocking(true)?;
     let addr = listener.local_addr()?;
 
-    let recorder = Arc::new(Mutex::new(None));
     let state = AppState {
         engine,
         source,

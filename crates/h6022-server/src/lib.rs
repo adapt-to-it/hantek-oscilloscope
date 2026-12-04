@@ -20,7 +20,10 @@ pub mod proxy;
 pub mod tools;
 pub mod ws;
 
-pub use http::{ServerHandle, spawn};
+pub use http::{ServerHandle, spawn, spawn_with};
+
+/// Registrazione in corso o finita per limite, condivisa da chi avvia e ferma i file.
+pub type RecorderSlot = Arc<Mutex<Option<Recorder>>>;
 
 /// Porta predefinita: 6022, come il modello.
 pub const DEFAULT_PORT: u16 = 6022;
@@ -46,5 +49,5 @@ pub struct AppState {
     pub source: &'static str,
     /// Indirizzo effettivo dopo il bind, per comporre `websocket_url`.
     pub addr: SocketAddr,
-    pub recorder: Arc<Mutex<Option<Recorder>>>,
+    pub recorder: RecorderSlot,
 }

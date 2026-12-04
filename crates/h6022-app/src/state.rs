@@ -4,8 +4,7 @@ use std::sync::atomic::{AtomicU64, AtomicUsize};
 use std::sync::{Arc, Mutex};
 
 use h6022_core::{EngineHandle, TriggerMode};
-use h6022_record::Recorder;
-use h6022_server::ServerHandle;
+use h6022_server::{RecorderSlot, ServerHandle};
 use h6022_view::analysis::{SpectrumView, WindowName};
 use h6022_view::measures::MeasureSnapshot;
 use h6022_view::settings::ViewSettings;
@@ -38,6 +37,16 @@ pub struct AppState {
     pub server: Mutex<Option<ServerHandle>>,
     /// Indirizzo MCP o motivo per cui il server non è partito.
     pub server_status: Mutex<String>,
-    /// Registrazione avviata dal frontend; resta qui anche dopo un limite raggiunto, fino a `stop_recording`.
-    pub recorder: Mutex<Option<Recorder>>,
+    /// Registrazione in corso, condivisa con il server MCP: la vede e la ferma chiunque, da
+    /// frontend o da agente. Resta qui anche dopo un limite raggiunto, fino a `stop_recording`.
+    pub recorder: RecorderSlot,
+}
+
+/// Vista allineata alla configurazione del motore, che MCP e CLI possono aver cambiato. Ogni
+/// lettura della vista passa da qui: display, misure e spettro vedono gli stessi canali della UI.
+pub fn current_view(view: &Mutex<ViewSettings>, engine: &EngineHandle) -> ViewSettings {
+    let config = engine.config();
+    let mut view = view.lock().unwrap();
+    *view = view.reconciled(&config);
+    *view
 }

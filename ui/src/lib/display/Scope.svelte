@@ -13,6 +13,8 @@
     display: DisplayOptions
     cursors: CursorPositions
     triggerLevel: number
+    /** Canale sorgente del trigger (0 = CH1): il marcatore T usa la sua scala e il suo colore. */
+    triggerSource?: 0 | 1
     /** Frequenza della fondamentale per canale, dalle misure; null se la finestra non contiene due fronti di salita. */
     frequencies?: [number | null, number | null]
     /** Colonne disponibili in pixel CSS: il genitore le passa a `set_columns`. */
@@ -24,7 +26,7 @@
     oncursors?: (c: CursorPositions) => void
   }
 
-  let { frame, view, display, cursors, triggerLevel, frequencies = [null, null], oncolumns, onoffset, ontriggerlevel, oncursors }: Props = $props()
+  let { frame, view, display, cursors, triggerLevel, triggerSource = 0, frequencies = [null, null], oncolumns, onoffset, ontriggerlevel, oncursors }: Props = $props()
 
   const MATH_COLOR = '#b794f6'
   const CURSOR_COLOR = '#cfd5dd'
@@ -64,7 +66,7 @@
     frame && frame.tEnd > frame.tStart ? (-frame.tStart / (frame.tEnd - frame.tStart)) * width : null,
   )
   const trigY = $derived(
-    height / 2 - (triggerLevel / view.channels[0].voltsPerDiv + view.channels[0].offsetDiv) * divH,
+    height / 2 - (triggerLevel / view.channels[triggerSource].voltsPerDiv + view.channels[triggerSource].offsetDiv) * divH,
   )
 
   // Intervallo dell'asse x in secondi relativi al trigger: dal frame, altrimenti dalla base dei tempi.
@@ -178,7 +180,7 @@
         onoffset?.(drag.ch, next)
       }
     } else {
-      const next = snap(drag.start - (dy / divH) * view.channels[0].voltsPerDiv, 0.01)
+      const next = snap(drag.start - (dy / divH) * view.channels[triggerSource].voltsPerDiv, 0.01)
       if (next !== drag.last) {
         drag.last = next
         ontriggerlevel?.(next)
@@ -392,9 +394,9 @@
     {#if frame}
       <div class="mono" data-help="verticalOffset" role="slider" aria-label={tr('offsetCh', { n: 1 })} aria-valuenow={view.channels[0].offsetDiv} tabindex="-1" onpointerdown={(e) => startChannelDrag(e, 0)} onpointermove={moveDrag} onpointerup={endDrag} onpointercancel={endDrag} style="position:absolute;left:0;top:{zeroY(0)}px;transform:translateY(-50%);opacity:{view.channels[0].enabled ? 1 : 0.35};width:26px;height:20px;padding-right:6px;background:{CH_COLORS[0]};color:#1a1403;font-size:12px;font-weight:700;display:flex;align-items:center;justify-content:center;clip-path:polygon(0 0,70% 0,100% 50%,70% 100%,0 100%);cursor:ns-resize;touch-action:none" title={tr('dragOffsetCh', { n: 1 })}>1</div>
       <div class="mono" data-help="verticalOffset" role="slider" aria-label={tr('offsetCh', { n: 2 })} aria-valuenow={view.channels[1].offsetDiv} tabindex="-1" onpointerdown={(e) => startChannelDrag(e, 1)} onpointermove={moveDrag} onpointerup={endDrag} onpointercancel={endDrag} style="position:absolute;left:0;top:{zeroY(1)}px;transform:translateY(-50%);opacity:{view.channels[1].enabled ? 1 : 0.35};width:26px;height:20px;padding-right:6px;background:{CH_COLORS[1]};color:#021820;font-size:12px;font-weight:700;display:flex;align-items:center;justify-content:center;clip-path:polygon(0 0,70% 0,100% 50%,70% 100%,0 100%);cursor:ns-resize;touch-action:none" title={tr('dragOffsetCh', { n: 2 })}>2</div>
-      <div class="mono" data-help="triggerLevel" role="slider" aria-label={tr('triggerLevel')} aria-valuenow={triggerLevel} tabindex="-1" onpointerdown={startTriggerDrag} onpointermove={moveDrag} onpointerup={endDrag} onpointercancel={endDrag} style="position:absolute;right:0;top:{trigY}px;transform:translateY(-50%);height:22px;padding:0 8px 0 14px;background:{CH_COLORS[0]};color:#1a1403;font-size:12px;font-weight:700;display:flex;align-items:center;gap:6px;clip-path:polygon(0 50%,10px 0,100% 0,100% 100%,10px 100%);cursor:ns-resize;touch-action:none" title={tr('dragTrigger')}>T <span style="font-weight:500">{fmtSI(triggerLevel, 'V')}</span></div>
+      <div class="mono" data-help="triggerLevel" role="slider" aria-label={tr('triggerLevel')} aria-valuenow={triggerLevel} tabindex="-1" onpointerdown={startTriggerDrag} onpointermove={moveDrag} onpointerup={endDrag} onpointercancel={endDrag} style="position:absolute;right:0;top:{trigY}px;transform:translateY(-50%);height:22px;padding:0 8px 0 14px;background:{CH_COLORS[triggerSource]};color:#1a1403;font-size:12px;font-weight:700;display:flex;align-items:center;gap:6px;clip-path:polygon(0 50%,10px 0,100% 0,100% 100%,10px 100%);cursor:ns-resize;touch-action:none" title={tr('dragTrigger')}>T <span style="font-weight:500">{fmtSI(triggerLevel, 'V')}</span></div>
       {#if tmX !== null}
-        <div style="position:absolute;top:0;left:{tmX}px;transform:translateX(-50%);width:0;height:0;border-left:7px solid transparent;border-right:7px solid transparent;border-top:11px solid {CH_COLORS[0]}" title={tr('triggerInstant')}></div>
+        <div style="position:absolute;top:0;left:{tmX}px;transform:translateX(-50%);width:0;height:0;border-left:7px solid transparent;border-right:7px solid transparent;border-top:11px solid {CH_COLORS[triggerSource]}" title={tr('triggerInstant')}></div>
       {/if}
 
       {#if showTime}

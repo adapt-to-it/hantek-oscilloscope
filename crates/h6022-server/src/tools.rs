@@ -314,15 +314,7 @@ impl H6022Mcp {
         params: Parameters<RecordParams>,
     ) -> Result<Json<RecordingView>, ErrorData> {
         let mut slot = self.recorder()?;
-        if slot.is_some() {
-            return Err(invalid(
-                "registrazione già attiva: chiama stop_recording prima",
-            ));
-        }
-        let recorder = start_recorder(&self.state.engine, params.0)?;
-        let view = recording_view(recorder.status());
-        *slot = Some(recorder);
-        Ok(Json(view))
+        begin_recording(&mut slot, &self.state.engine, params.0).map(Json)
     }
 
     #[tool(description = "Ferma la registrazione in corso e restituisce il riepilogo.")]
@@ -734,7 +726,29 @@ fn format_name(format: Format) -> FormatName {
     }
 }
 
-/// Valida i parametri e avvia una registrazione; la usano lo strumento MCP e l'app desktop.
+/// Avvia una registrazione in `slot`, condiviso da app e MCP. Una registrazione già finita per
+/// limite viene chiusa prima; una ancora attiva dà errore, chiunque l'abbia avviata.
+pub fn begin_recording(
+    slot: &mut Option<Recorder>,
+    engine: &EngineHandle,
+    params: RecordParams,
+) -> Result<RecordingView, ErrorData> {
+    if let Some(old) = slot.take() {
+        if old.status().running {
+            *slot = Some(old);
+            return Err(invalid(
+                "registrazione già attiva: chiama stop_recording prima",
+            ));
+        }
+        let _ = old.stop();
+    }
+    let recorder = start_recorder(engine, params)?;
+    let view = recording_view(recorder.status());
+    *slot = Some(recorder);
+    Ok(view)
+}
+
+/// Valida i parametri e avvia una registrazione; la usa `begin_recording`.
 pub fn start_recorder(engine: &EngineHandle, p: RecordParams) -> Result<Recorder, ErrorData> {
     if p.max_seconds.is_some_and(|s| !(s > 0.0 && s.is_finite())) {
         return Err(invalid("max_seconds deve essere positivo"));

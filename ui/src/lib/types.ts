@@ -26,6 +26,8 @@ export interface Status {
   sampleRateMeasuredHz: number
   recordLength: number
   server: string
+  /** Registrazione in corso o finita per limite, avviata dall'app o da un agente MCP. */
+  recording: RecordingView | null
 }
 
 /** Un frame del display, decodificato dal formato binario di crates/h6022-view/src/trace.rs. */
