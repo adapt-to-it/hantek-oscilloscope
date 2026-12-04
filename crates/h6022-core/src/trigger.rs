@@ -113,11 +113,39 @@ impl Trigger {
         if let TriggerKind::Edge { slope } = self.config.kind {
             let level = self.config.level;
             let half = self.config.hysteresis.max(0.0) / 2.0;
-            for (i, &v) in src.iter().enumerate() {
-                if let Some(ev) = self.state.crossing.step(v, level, half)
-                    && slope_matches(slope, ev)
-                {
-                    self.emit(first_sample + i as u64, &mut out);
+            // Un solo fronte: l'armo dell'altro non influisce sugli eventi, si salta da un
+            // campione di armo al campione che scatta.
+            match slope {
+                Slope::Rising => {
+                    let mut armed = self.state.crossing.armed_rise;
+                    let low = level - half;
+                    scan_edges(
+                        src,
+                        &mut armed,
+                        |v| v < low,
+                        |v| v >= level,
+                        |i| self.emit(first_sample + i as u64, &mut out),
+                    );
+                    self.state.crossing.armed_rise = armed;
+                }
+                Slope::Falling => {
+                    let mut armed = self.state.crossing.armed_fall;
+                    let high = level + half;
+                    scan_edges(
+                        src,
+                        &mut armed,
+                        |v| v > high,
+                        |v| v <= level,
+                        |i| self.emit(first_sample + i as u64, &mut out),
+                    );
+                    self.state.crossing.armed_fall = armed;
+                }
+                Slope::Either => {
+                    for (i, &v) in src.iter().enumerate() {
+                        if self.state.crossing.step(v, level, half).is_some() {
+                            self.emit(first_sample + i as u64, &mut out);
+                        }
+                    }
                 }
             }
             return out;
@@ -315,6 +343,35 @@ impl Trigger {
     }
 }
 
+/// Fronti di `samples` con armo: `arm` arma, `fire` su un campione armato chiama `on_fire`
+/// con il suo indice e disarma. `armed` passa da un blocco al successivo. Equivale a
+/// `Crossing::step` su un solo fronte, ma scorre i tratti con `position`, senza rami per campione.
+fn scan_edges(
+    samples: &[f32],
+    armed: &mut bool,
+    arm: impl Fn(f32) -> bool,
+    fire: impl Fn(f32) -> bool,
+    mut on_fire: impl FnMut(usize),
+) {
+    let mut i = 0;
+    while i < samples.len() {
+        if !*armed {
+            match samples[i..].iter().position(|&v| arm(v)) {
+                Some(p) => i += p,
+                None => return,
+            }
+            *armed = true;
+        }
+        match samples[i..].iter().position(|&v| fire(v)) {
+            Some(p) => i += p,
+            None => return,
+        }
+        *armed = false;
+        on_fire(i);
+        i += 1;
+    }
+}
+
 fn slope_matches(slope: Slope, ev: Slope) -> bool {
     match slope {
         Slope::Either => true,
@@ -386,6 +443,36 @@ mod tests {
 
     fn run(t: &mut Trigger, samples: &[f32]) -> Vec<u64> {
         t.feed(samples, &[], 0)
+    }
+
+    /// La scansione di un fronte dà gli stessi trigger di `Crossing::step`, anche a blocchi.
+    #[test]
+    fn edge_scan_matches_crossing_step_across_blocks() {
+        let mut x = 7u32;
+        let signal: Vec<f32> = (0..20_000)
+            .map(|i| {
+                x = x.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                let noise = (x >> 24) as f32 / 255.0 - 0.5;
+                (i as f32 * 0.01).sin() + 0.3 * noise
+            })
+            .collect();
+        for slope in [Slope::Rising, Slope::Falling] {
+            for hysteresis in [0.0, 0.2] {
+                let half = hysteresis / 2.0;
+                let mut crossing = Crossing::default();
+                let expected: Vec<u64> = (0..signal.len())
+                    .filter(|&i| crossing.step(signal[i], 0.1, half) == Some(slope))
+                    .map(|i| i as u64)
+                    .collect();
+                assert!(expected.len() > 10);
+                let mut t = edge(slope, 0.1, hysteresis, 0.0);
+                let mut got = Vec::new();
+                for (k, block) in signal.chunks(777).enumerate() {
+                    got.extend(t.feed(block, &[], (k * 777) as u64));
+                }
+                assert_eq!(got, expected, "{slope:?} isteresi {hysteresis}");
+            }
+        }
     }
 
     #[test]
