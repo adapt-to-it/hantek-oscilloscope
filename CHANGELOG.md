@@ -10,6 +10,26 @@ Changes in each release of Hantek Oscilloscope. The installers are on the
   app is not running yet. It lists the tools itself, attaches to a running app or `h6022 serve`,
   or starts `h6022 serve` on the first tool call, and stops it on exit. Register it with
   `claude mcp add h6022 -- h6022 mcp-proxy`.
+  Thanks to @universam1 ([#6](https://github.com/adapt-to-it/hantek-oscilloscope/pull/6)).
+
+## 0.2.3
+
+### Fixed
+- The app no longer freezes and uses far less CPU with long records (slow time bases, up to
+  1 million samples per channel). Measurements, spectrum, XY, decoder, classification and export
+  ran on the main thread, which also drives the window, and the UI called them on fixed timers
+  that piled up. They now run on worker threads, and the UI never starts a request while the
+  previous one is still running and waits longer when a request is slow.
+- Spectrum: the window coefficients and the FFT plan are cached. A 2^19-point spectrum with the
+  flat-top window takes 8.6 ms instead of 40 ms.
+- Measurements: phase and delay reuse the edges found by the measurement of each channel instead of
+  searching them again, and the quantization step no longer sorts every sample.
+- Measurements and spectrum are not recomputed while the frame does not change (stopped, or Normal
+  trigger with no event).
+  Thanks to @universam1 ([#5](https://github.com/adapt-to-it/hantek-oscilloscope/pull/5)).
+
+### Documentation
+- README and website: on Linux x64 the desktop app (built from source), the CLI and the MCP server were tested with the device.
 
 ## 0.2.2
 

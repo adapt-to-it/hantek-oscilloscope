@@ -52,9 +52,33 @@ const MIN_SIGNAL_STEPS: f32 = 4.0;
 /// Con due soli valori distinti la forma d'onda è un'onda quadra ideale e il passo è zero.
 /// Per campioni non quantizzati (simulatore senza ADC) è quasi zero.
 fn quantum(s: &[f32]) -> f32 {
-    let mut sorted: Vec<f32> = s.iter().copied().filter(|v| v.is_finite()).collect();
-    sorted.sort_unstable_by(f32::total_cmp);
-    sorted.dedup();
+    // Campioni di un ADC: pochi valori distinti. Si raccolgono in un vettore ordinato piccolo,
+    // saltando i ripetuti consecutivi; oltre il limite (campioni non quantizzati) si ordina tutto.
+    const MAX_DISTINCT: usize = 1024;
+    let mut distinct: Vec<f32> = Vec::with_capacity(MAX_DISTINCT);
+    let mut last = f32::NAN;
+    let mut small = true;
+    for &v in s {
+        if v == last || !v.is_finite() {
+            continue;
+        }
+        last = v;
+        if let Err(at) = distinct.binary_search_by(|x| x.total_cmp(&v)) {
+            if distinct.len() == MAX_DISTINCT {
+                small = false;
+                break;
+            }
+            distinct.insert(at, v);
+        }
+    }
+    let sorted = if small {
+        distinct
+    } else {
+        let mut sorted: Vec<f32> = s.iter().copied().filter(|v| v.is_finite()).collect();
+        sorted.sort_unstable_by(f32::total_cmp);
+        sorted.dedup();
+        sorted
+    };
     if sorted.len() < 3 {
         return 0.0;
     }
@@ -62,9 +86,15 @@ fn quantum(s: &[f32]) -> f32 {
 }
 
 pub fn measure(wave: &Waveform) -> Measurements {
+    measure_with_rising(wave).0
+}
+
+/// Come `measure`, ma restituisce anche gli istanti dei fronti di salita già trovati,
+/// gli stessi di `rising_times`, per `phase_from_rising` e `delay_from_rising`.
+pub fn measure_with_rising(wave: &Waveform) -> (Measurements, Vec<f64>) {
     let s = &wave.samples;
     if s.is_empty() {
-        return Measurements::default();
+        return (Measurements::default(), Vec::new());
     }
     let n = s.len() as f64;
     let (vmin, vmax) = min_max(s);
@@ -101,6 +131,14 @@ pub fn measure(wave: &Waveform) -> Measurements {
         m.overshoot_pct = Some((vmax - vtop) / vamp * 100.0);
         m.preshoot_pct = Some((vbase - vmin) / vamp * 100.0);
     }
+    let rising = if !is_timed(wave) {
+        Vec::new()
+    } else if is_signal {
+        edges.iter().filter(|e| e.rising).map(|e| seconds(wave, e.t)).collect()
+    } else {
+        // Senza segnale `edges` è vuoto, ma `rising_times` conta comunque i passaggi sulla soglia.
+        rising_times(wave)
+    };
     if is_timed(wave) {
         let rate = wave.sample_rate;
         let rise: Vec<f64> = edges
@@ -150,20 +188,23 @@ pub fn measure(wave: &Waveform) -> Measurements {
             m.fall_time = Some(fall_sum / fall_n as f64);
         }
     }
-    m
+    (m, rising)
 }
 
 /// Sfasamento in gradi di `b` rispetto ad `a`, -180..180, dai fronti di salita. `None` se non periodici.
 pub fn phase_degrees(a: &Waveform, b: &Waveform) -> Option<f64> {
-    let ra = rising_times(a);
-    let rb = rising_times(b);
+    phase_from_rising(&rising_times(a), &rising_times(b))
+}
+
+/// Come `phase_degrees`, dai fronti di salita già calcolati (`measure_with_rising`).
+pub fn phase_from_rising(ra: &[f64], rb: &[f64]) -> Option<f64> {
     if ra.len() < 2 || rb.len() < 2 {
         return None;
     }
     // Media circolare: ogni fronte di `b` è riportato alla frazione del periodo di `a`
     // compresa tra il fronte di `a` che lo precede e quello successivo.
     let (mut sx, mut sy, mut count) = (0.0f64, 0.0f64, 0usize);
-    for &t in &rb {
+    for &t in rb {
         let k = ra.partition_point(|&x| x <= t);
         if k == 0 || k == ra.len() {
             continue;
@@ -182,11 +223,13 @@ pub fn phase_degrees(a: &Waveform, b: &Waveform) -> Option<f64> {
 
 /// Ritardo in secondi tra il primo fronte di salita di `a` e il successivo di `b`.
 pub fn delay_seconds(a: &Waveform, b: &Waveform) -> Option<f64> {
-    let t_a = *rising_times(a).first()?;
-    rising_times(b)
-        .into_iter()
-        .find(|&t| t > t_a)
-        .map(|t| t - t_a)
+    delay_from_rising(&rising_times(a), &rising_times(b))
+}
+
+/// Come `delay_seconds`, dai fronti di salita già calcolati (`measure_with_rising`).
+pub fn delay_from_rising(ra: &[f64], rb: &[f64]) -> Option<f64> {
+    let t_a = *ra.first()?;
+    rb.iter().copied().find(|&t| t > t_a).map(|t| t - t_a)
 }
 
 fn is_timed(wave: &Waveform) -> bool {

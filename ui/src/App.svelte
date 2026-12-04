@@ -41,6 +41,35 @@
   const ANALYSIS_INTERVAL_MS = 100
   const DECODE_INTERVAL_MS = 200
 
+  /** Quota massima di tempo che un aggiornamento può occupare: la pausa tra due chiamate è almeno `durata * (1 / QUOTA - 1)`. */
+  const MAX_DUTY = 0.25
+
+  /**
+   * Chiama `fn` ogni `ms` millisecondi, mai in parallelo con sé stessa. Se `fn` dura a lungo
+   * (record da milioni di campioni), la pausa cresce in proporzione, così l'aggiornamento
+   * non occupa più di `MAX_DUTY` del tempo. Restituisce la funzione che lo ferma.
+   */
+  function every(fn: () => Promise<void>, ms: number): () => void {
+    let timer: ReturnType<typeof setTimeout> | undefined
+    let stopped = false
+    async function tick() {
+      const started = performance.now()
+      try {
+        await fn()
+      } finally {
+        if (!stopped) {
+          const took = performance.now() - started
+          timer = setTimeout(tick, Math.max(ms - took, took * (1 / MAX_DUTY - 1)))
+        }
+      }
+    }
+    timer = setTimeout(tick, ms)
+    return () => {
+      stopped = true
+      clearTimeout(timer)
+    }
+  }
+
   let view = $state<ViewSettings | null>(null)
   let status = $state<Status | null>(null)
   let frame = $state<DisplayFrame | null>(null)
@@ -255,14 +284,14 @@
 
     refreshStatus()
     const timer = setInterval(refreshStatus, STATUS_INTERVAL_MS)
-    const measureTimer = setInterval(refreshMeasures, MEASURE_INTERVAL_MS)
-    const analysisTimer = setInterval(refreshAnalysis, ANALYSIS_INTERVAL_MS)
-    const decodeTimer = setInterval(refreshDecode, DECODE_INTERVAL_MS)
+    const stopMeasures = every(refreshMeasures, MEASURE_INTERVAL_MS)
+    const stopAnalysis = every(refreshAnalysis, ANALYSIS_INTERVAL_MS)
+    const stopDecode = every(refreshDecode, DECODE_INTERVAL_MS)
     return () => {
       clearInterval(timer)
-      clearInterval(measureTimer)
-      clearInterval(analysisTimer)
-      clearInterval(decodeTimer)
+      stopMeasures()
+      stopAnalysis()
+      stopDecode()
       clearTimeout(errorTimer)
       clearTimeout(noticeTimer)
     }
