@@ -17,3 +17,9 @@ h6022-dsp = { path = "../h6022-dsp" }
 h6022-server = { path = "../h6022-server" }
 clap.workspace = true
 anyhow.workspace = true
+tokio.workspace = true
+
+[dev-dependencies]
+rmcp = { workspace = true, features = ["transport-child-process"] }
+tokio = { workspace = true, features = ["process"] }
+serde_json.workspace = true

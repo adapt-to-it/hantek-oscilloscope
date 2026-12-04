@@ -151,6 +151,18 @@ oscilloscope, capture, measure, decode and record. The available tools are `devi
 `decode`, `analyze_signal`, `classify_signal`, `find_pattern`, `find_packets`,
 `start_recording`, `stop_recording` and `export_logic`.
 
+Claude Code connects to an HTTP MCP server once at startup, so it marks the server as failed
+when the app is not open yet. Use the stdio proxy instead:
+
+```bash
+claude mcp add h6022 -- h6022 mcp-proxy
+```
+
+The proxy always lists the tools. On the first tool call it attaches to the running app or
+`h6022 serve`, or starts `h6022 serve` itself and stops it on exit. Options: `--port`, `--sim`
+and `--no-spawn`. The app and the proxy cannot both own the USB device, so start the app first
+if you want the window.
+
 ## Python
 
 `python/h6022.py` receives the samples over WebSocket as numpy arrays. See

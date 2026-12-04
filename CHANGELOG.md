@@ -3,6 +3,15 @@
 Changes in each release of Hantek Oscilloscope. The installers are on the
 [Releases](https://github.com/adapt-to-it/hantek-oscilloscope/releases) page.
 
+## Unreleased
+
+### Added
+- `h6022 mcp-proxy`: a stdio MCP server for Claude Code that is never marked as failed when the
+  app is not running yet. It lists the tools itself, attaches to a running app or `h6022 serve`,
+  or starts `h6022 serve` on the first tool call, and stops it on exit. Register it with
+  `claude mcp add h6022 -- h6022 mcp-proxy`.
+  Thanks to @universam1 ([#6](https://github.com/adapt-to-it/hantek-oscilloscope/pull/6)).
+
 ## 0.2.3
 
 ### Fixed

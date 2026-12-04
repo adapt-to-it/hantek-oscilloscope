@@ -36,6 +36,11 @@ impl H6022Mcp {
     pub fn new(state: AppState) -> H6022Mcp {
         H6022Mcp { state, tool_router: Self::tool_router() + Self::decode_router() }
     }
+
+    /// Definizioni degli strumenti senza motore, per il proxy stdio.
+    pub fn tool_definitions() -> Vec<rmcp::model::Tool> {
+        (Self::tool_router() + Self::decode_router()).list_all()
+    }
 }
 
 #[tool_router(router = tool_router)]

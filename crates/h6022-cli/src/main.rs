@@ -97,6 +97,21 @@ enum Command {
         /// Usa il simulatore invece del dispositivo.
         #[arg(long)]
         sim: bool,
+        /// Si ferma alla chiusura di stdin: usato da `mcp-proxy` per il server che avvia.
+        #[arg(long, hide = true)]
+        stop_on_stdin_eof: bool,
+    },
+    /// Proxy MCP su stdio per Claude Code: si collega al server o lo avvia al primo uso.
+    McpProxy {
+        /// Porta del server su 127.0.0.1.
+        #[arg(long, default_value_t = h6022_server::DEFAULT_PORT)]
+        port: u16,
+        /// Se il server non è attivo, avvialo con il simulatore.
+        #[arg(long)]
+        sim: bool,
+        /// Non avviare il server: ci si collega soltanto.
+        #[arg(long)]
+        no_spawn: bool,
     },
 }
 
@@ -154,7 +169,8 @@ fn main() -> Result<()> {
         } => bench(rate, channels, seconds),
         Command::Eeprom { offset, len } => eeprom(offset, len),
         Command::Measure(args) => run_measure(&args),
-        Command::Serve { port, sim } => serve(port, sim),
+        Command::Serve { port, sim, stop_on_stdin_eof } => serve(port, sim, stop_on_stdin_eof),
+        Command::McpProxy { port, sim, no_spawn } => mcp_proxy(port, sim, no_spawn),
     }
 }
 
@@ -349,7 +365,7 @@ const TRIGGER_HYSTERESIS: f32 = 0.1;
 const PRETRIGGER: f32 = 0.5;
 
 /// Avvia motore e server, poi resta in attesa finché il processo non viene interrotto.
-fn serve(port: u16, sim: bool) -> Result<()> {
+fn serve(port: u16, sim: bool, stop_on_stdin_eof: bool) -> Result<()> {
     let (source, name): (Box<dyn SampleSource>, &'static str) = if sim {
         (Box::new(SimulatedSource::bench_default()), "simulator")
     } else {
@@ -382,10 +398,17 @@ fn serve(port: u16, sim: bool) -> Result<()> {
     let addr = server.addr();
     println!("MCP:       http://{addr}/mcp");
     println!("WebSocket: ws://{addr}/ws");
-    println!("Per Claude Code: claude mcp add --transport http h6022 http://{addr}/mcp");
+    println!("Per Claude Code: claude mcp add h6022 -- h6022 mcp-proxy");
     // Con SIGINT o SIGTERM ferma server e streaming: un processo terminato a metà
     // di uno streaming lascia il firmware senza risposta.
     let (tx, rx) = std::sync::mpsc::channel();
+    if stop_on_stdin_eof {
+        let tx = tx.clone();
+        std::thread::spawn(move || {
+            let _ = std::io::copy(&mut std::io::stdin().lock(), &mut std::io::sink());
+            let _ = tx.send(());
+        });
+    }
     ctrlc::set_handler(move || {
         let _ = tx.send(());
     })?;
@@ -393,6 +416,28 @@ fn serve(port: u16, sim: bool) -> Result<()> {
     server.shutdown();
     engine.shutdown()?;
     Ok(())
+}
+
+/// Proxy MCP su stdio. Stdout è riservato al protocollo: nessuna stampa.
+fn mcp_proxy(port: u16, sim: bool, no_spawn: bool) -> Result<()> {
+    let spawn = if no_spawn {
+        None
+    } else {
+        let mut args = ["serve", "--port", &port.to_string(), "--stop-on-stdin-eof"].map(String::from).to_vec();
+        if sim {
+            args.push("--sim".to_string());
+        }
+        let program = std::env::current_exe().context("percorso dell'eseguibile")?;
+        Some(h6022_server::proxy::SpawnCommand { program: program.to_string_lossy().into_owned(), args })
+    };
+    let config = h6022_server::proxy::ProxyConfig {
+        addr: std::net::SocketAddr::from(([127, 0, 0, 1], port)),
+        spawn,
+    };
+    tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()?
+        .block_on(h6022_server::proxy::serve_stdio(config))
 }
 
 /// Raccoglie `frames` frame dal motore e stampa le misure medie per canale.

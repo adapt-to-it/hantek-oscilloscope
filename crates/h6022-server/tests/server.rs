@@ -77,3 +77,57 @@ fn health_mcp_e_shutdown() {
     server.shutdown();
     let _ = engine.shutdown();
 }
+
+mod proxy {
+    use super::*;
+    use h6022_server::proxy::{Proxy, ProxyConfig};
+    use rmcp::model::CallToolRequestParams;
+
+    async fn connect(addr: SocketAddr) -> rmcp::service::RunningService<rmcp::RoleClient, ()> {
+        let (a, b) = tokio::io::duplex(1 << 16);
+        let proxy = Proxy::new(ProxyConfig { addr, spawn: None });
+        tokio::spawn(async move {
+            if let Ok(running) = proxy.serve(a).await {
+                let _ = running.waiting().await;
+            }
+        });
+        ().serve(b).await.expect("handshake con il proxy")
+    }
+
+    fn free_addr() -> SocketAddr {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        l.local_addr().unwrap()
+    }
+
+    #[test]
+    fn senza_server_elenca_gli_strumenti_e_segnala_l_errore_poi_si_collega() {
+        let addr = free_addr();
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        runtime.block_on(async {
+            let client = connect(addr).await;
+            let tools = client.list_all_tools().await.expect("list_tools senza server");
+            assert!(tools.iter().any(|t| t.name == "device_status"));
+
+            let down = client.call_tool(CallToolRequestParams::new("device_status")).await.unwrap();
+            assert_eq!(down.is_error, Some(true));
+            let text = serde_json::to_string(&down).unwrap();
+            assert!(text.contains("avviare l'app"), "risposta: {text}");
+
+            let engine = Engine::start(Box::new(SimulatedSource::bench_default()), config()).unwrap();
+            let server = spawn(engine.clone(), "simulator", ServerConfig { addr }).unwrap();
+            let up = client.call_tool(CallToolRequestParams::new("device_status")).await.unwrap();
+            assert_ne!(up.is_error, Some(true));
+            assert!(serde_json::to_string(&up).unwrap().contains("simulator"));
+
+            // Server fermato e riavviato: il proxy si ricollega.
+            server.shutdown();
+            let server = spawn(engine.clone(), "simulator", ServerConfig { addr }).unwrap();
+            let again = client.call_tool(CallToolRequestParams::new("device_status")).await.unwrap();
+            assert_ne!(again.is_error, Some(true), "{again:?}");
+
+            client.cancel().await.ok();
+            server.shutdown();
+            let _ = engine.shutdown();
+        });
+    }
+}
