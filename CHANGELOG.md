@@ -3,6 +3,22 @@
 Changes in each release of Hantek Oscilloscope. The installers are on the
 [Releases](https://github.com/adapt-to-it/hantek-oscilloscope/releases) page.
 
+## 0.2.6
+
+### Fixed
+- Settings changed through MCP or the CLI while the app is open now show up in the window:
+  channels, V/div, trigger and acquisition mode follow the engine, and the display,
+  measurements and spectrum use the same channels as the controls. Thanks to @universam1
+  (#12).
+- Recordings are shared between the app and MCP: one started by an agent shows REC in the
+  window and can be stopped from either side, and a second one can no longer start while the
+  first is running.
+- Changing V/div or the offset in the window no longer resets a sample rate or record length
+  set through MCP or the CLI; only a time/div change recomputes them.
+- Run after Single keeps a trigger mode changed through MCP in the meantime.
+- The trigger level marker uses the scale and color of the trigger source channel, so it sits
+  on the right height when the source is CH2.
+
 ## 0.2.5
 
 ### Changed
