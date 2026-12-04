@@ -90,9 +90,15 @@ impl Calibration {
 
     /// Converte un campione grezzo in volt all'ingresso della sonda 1:1.
     pub fn to_volts(&self, channel: Channel, range: VoltageRange, raw: u8) -> f32 {
-        let centered = f32::from(raw) - 128.0 - self.offset(channel, range);
+        let (zero, volts_per_code) = self.linear(channel, range);
+        (f32::from(raw) - zero) * volts_per_code
+    }
+
+    /// Codice dello zero e volt per codice: `to_volts` è `(raw - zero) * volts_per_code`.
+    fn linear(&self, channel: Channel, range: VoltageRange) -> (f32, f32) {
+        let zero = 128.0 + self.offset(channel, range);
         let code = f32::from(range.code());
-        centered * 5.12 * self.gain(channel, range) / (code * 128.0)
+        (zero, 5.12 * self.gain(channel, range) / (code * 128.0))
     }
 
     /// Converte un blocco di campioni grezzi in volt, scrivendo in `out` (che viene svuotato).
@@ -103,10 +109,10 @@ impl Calibration {
         raw: &[u8],
         out: &mut Vec<f32>,
     ) {
-        // Una tabella dei 256 codici costa meno della conversione per campione sui blocchi lunghi.
-        let table: [f32; 256] = std::array::from_fn(|r| self.to_volts(channel, range, r as u8));
+        // Formula lineare e non tabella: il calcolo si vettorizza, la lettura per indice no.
+        let (zero, volts_per_code) = self.linear(channel, range);
         out.clear();
-        out.extend(raw.iter().map(|&r| table[usize::from(r)]));
+        out.extend(raw.iter().map(|&r| (f32::from(r) - zero) * volts_per_code));
     }
 }
 

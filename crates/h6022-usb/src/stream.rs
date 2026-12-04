@@ -190,12 +190,9 @@ impl<B: BulkSource> Stream<B> {
                 }
                 let (pairs, remainder) = raw.as_chunks::<2>();
                 self.carry = self.carry.or(remainder.first().copied());
-                block.ch1.reserve(pairs.len());
-                block.ch2.reserve(pairs.len());
-                for &[ch1, ch2] in pairs {
-                    block.ch1.push(ch1);
-                    block.ch2.push(ch2);
-                }
+                // Un extend per canale: il compilatore vettorizza, i push alternati no.
+                block.ch1.extend(pairs.iter().map(|p| p[0]));
+                block.ch2.extend(pairs.iter().map(|p| p[1]));
             }
         }
     }

@@ -3,6 +3,15 @@
 Changes in each release of Hantek Oscilloscope. The installers are on the
 [Releases](https://github.com/adapt-to-it/hantek-oscilloscope/releases) page.
 
+## 0.2.5
+
+### Changed
+- Acquisition engine: less CPU per sample in the three steps that run on every block from the
+  device: splitting CH1 and CH2, converting to volts and the edge trigger. At 16 MSa/s with
+  two channels (32 MB/s) the engine thread goes from about 18% to 2% of a core in the desktop
+  app, the `h6022 serve` process from about 13% to 3%, and `h6022 bench` uses a quarter of the
+  CPU. The data rate is unchanged: the USB link of the 6022BE still tops out at about 45 MB/s.
+
 ## 0.2.4
 
 ### Added
