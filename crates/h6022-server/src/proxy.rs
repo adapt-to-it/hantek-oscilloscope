@@ -133,10 +133,21 @@ impl Proxy {
                 tokio::time::sleep(Duration::from_millis(100)).await;
             }
         }
-        let transport = StreamableHttpClientTransport::from_uri(format!("http://{addr}/mcp"));
-        let client = ().serve(transport).await.map_err(|e| format!("Collegamento a {addr}: {e}"))?;
-        up.client = Some(client);
-        Ok(())
+        // Un server appena avviato può accettare la connessione prima di rispondere su /mcp.
+        let start = Instant::now();
+        loop {
+            let transport = StreamableHttpClientTransport::from_uri(format!("http://{addr}/mcp"));
+            match ().serve(transport).await {
+                Ok(client) => {
+                    up.client = Some(client);
+                    return Ok(());
+                }
+                Err(_) if up.child.is_some() && start.elapsed() < START_TIMEOUT => {
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                }
+                Err(e) => return Err(format!("Collegamento a {addr}: {e}")),
+            }
+        }
     }
 
     async fn forward(&self, request: CallToolRequestParams) -> Result<CallToolResponse, String> {
@@ -156,6 +167,40 @@ impl Proxy {
             }
         }
         Err(last)
+    }
+
+    /// Chiama uno strumento e restituisce il risultato strutturato, o il testo se manca.
+    /// `Err` con il messaggio dello strumento se la chiamata fallisce.
+    pub async fn call_json(
+        &self,
+        name: &str,
+        arguments: serde_json::Map<String, serde_json::Value>,
+    ) -> Result<serde_json::Value, String> {
+        let mut request = CallToolRequestParams::new(name.to_string());
+        request.arguments = Some(arguments);
+        let CallToolResponse::Complete(result) = self.forward(request).await? else {
+            return Err(format!("{name}: risposta non supportata dal client"));
+        };
+        let text = || {
+            let parts: Vec<&str> = result.content.iter().filter_map(|c| c.as_text()).map(|t| t.text.as_str()).collect();
+            parts.join("\n")
+        };
+        if result.is_error == Some(true) {
+            return Err(text());
+        }
+        Ok(result.structured_content.clone().unwrap_or_else(|| serde_json::Value::String(text())))
+    }
+
+    /// Vero se il server collegato è stato avviato dal proxy e si ferma con lui.
+    pub async fn spawned(&self) -> bool {
+        self.upstream.lock().await.child.is_some()
+    }
+
+    /// Chiude il client e ferma in modo pulito il server avviato dal proxy.
+    pub async fn close(&self) {
+        let mut up = self.upstream.lock().await;
+        up.client = None;
+        up.child = None;
     }
 }
 
@@ -191,9 +236,6 @@ pub async fn serve_stdio(config: ProxyConfig) -> anyhow::Result<()> {
     let proxy = Proxy::new(config);
     let running = proxy.clone().serve(rmcp::transport::stdio()).await?;
     running.waiting().await?;
-    // Chiude il client e il figlio avviato dal proxy.
-    let mut up = proxy.upstream.lock().await;
-    up.client = None;
-    up.child = None;
+    proxy.close().await;
     Ok(())
 }

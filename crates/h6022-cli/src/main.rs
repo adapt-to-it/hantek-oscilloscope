@@ -1,5 +1,6 @@
 //! Riga di comando `h6022` per l'oscilloscopio Hantek 6022BE.
 
+mod agent;
 mod parse;
 
 use std::fs::File;
@@ -10,7 +11,7 @@ use std::sync::mpsc::RecvTimeoutError;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
-use clap::{Args, Parser, Subcommand};
+use clap::{Args, CommandFactory, FromArgMatches, Parser, Subcommand};
 use h6022_core::hardware::HardwareSource;
 use h6022_core::sim::SimulatedSource;
 use h6022_core::{
@@ -144,13 +145,24 @@ struct MeasureArgs {
     /// Modalità del trigger: auto o normal.
     #[arg(long, value_parser = parse_mode)]
     mode: TriggerMode,
+    /// Attenuazione della sonda sul canale 1, per esempio 10 per una sonda x10.
+    #[arg(long, default_value_t = 1.0)]
+    probe1: f32,
+    /// Attenuazione della sonda sul canale 2.
+    #[arg(long, default_value_t = 1.0)]
+    probe2: f32,
     /// Usa il simulatore invece del dispositivo.
     #[arg(long)]
     sim: bool,
 }
 
 fn main() -> Result<()> {
-    let cli = Cli::parse();
+    let tools = h6022_server::tools::H6022Mcp::tool_definitions();
+    let matches = Cli::command().subcommand(agent::command(&tools)).get_matches();
+    if let Some((agent::NAME, sub)) = matches.subcommand() {
+        return agent::run(&tools, sub);
+    }
+    let cli = Cli::from_arg_matches(&matches).unwrap_or_else(|e| e.exit());
     match cli.command {
         Command::Info => info(),
         Command::Capture {
@@ -442,6 +454,9 @@ fn mcp_proxy(port: u16, sim: bool, no_spawn: bool) -> Result<()> {
 
 /// Raccoglie `frames` frame dal motore e stampa le misure medie per canale.
 fn run_measure(args: &MeasureArgs) -> Result<()> {
+    if !(args.probe1 > 0.0 && args.probe2 > 0.0) {
+        bail!("--probe1 e --probe2 devono essere positivi");
+    }
     if args.frames == 0 {
         bail!("--frames deve essere maggiore di zero");
     }
@@ -465,7 +480,7 @@ fn run_measure(args: &MeasureArgs) -> Result<()> {
         mode: args.mode,
         record_length: args.record,
         pretrigger: PRETRIGGER,
-        probe: [1.0, 1.0],
+        probe: [args.probe1, args.probe2],
     };
 
     let source: Box<dyn SampleSource> = if args.sim {
@@ -482,6 +497,13 @@ fn run_measure(args: &MeasureArgs) -> Result<()> {
                  continui di poche migliaia di campioni: riduci --record, per esempio a 2000",
                 args.rate.label(),
                 if dual { "due canali" } else { "un canale" }
+            ))
+        } else if args.mode != TriggerMode::Auto {
+            // In normal senza fronti il motore non pubblica nulla.
+            err.context(format!(
+                "nessun fronte ha attraversato il livello di trigger di {} V: scegli un livello \
+                 dentro il segnale, controlla --probe1/--probe2, oppure usa --mode auto",
+                args.trigger_level
             ))
         } else {
             err

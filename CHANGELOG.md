@@ -11,6 +11,16 @@ Changes in each release of Hantek Oscilloscope. The installers are on the
   or starts `h6022 serve` on the first tool call, and stops it on exit. Register it with
   `claude mcp add h6022 -- h6022 mcp-proxy`.
   Thanks to @universam1 ([#6](https://github.com/adapt-to-it/hantek-oscilloscope/pull/6)).
+- `h6022 tool`: one command for each MCP tool, with the options taken from the same tool
+  definitions, and JSON output. Agents with a shell get decoders, classification, pattern
+  search, recording and live configuration from the CLI. It attaches to the running app or
+  `h6022 serve`, or starts `h6022 serve` for the duration of the command.
+- `h6022 measure --probe1 / --probe2`: probe attenuation, for example 10 with x10 probes.
+
+### Changed
+- `h6022 measure` in normal mode explains that no edge crossed the trigger level when no frame
+  arrives, instead of a bare timeout.
+- README: the MCP section becomes "Use with AI agents", with the CLI and MCP side by side.
 
 ## 0.2.3
 

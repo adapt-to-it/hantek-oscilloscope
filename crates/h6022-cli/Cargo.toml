@@ -18,6 +18,8 @@ h6022-server = { path = "../h6022-server" }
 clap.workspace = true
 anyhow.workspace = true
 tokio.workspace = true
+rmcp.workspace = true
+serde_json.workspace = true
 
 [dev-dependencies]
 rmcp = { workspace = true, features = ["transport-child-process"] }
