@@ -30,17 +30,32 @@ pub fn run(mut root: Command, path: &[String]) -> Result<()> {
     let mut out = String::new();
     out += &format!("h6022 {}: {}\n\n", env!("CARGO_PKG_VERSION"), about(&root));
     out += INTRO;
-    for sub in root.get_subcommands().filter(|s| s.get_name() != NAME && s.get_name() != crate::agent::NAME) {
+    for sub in root
+        .get_subcommands()
+        .filter(|s| s.get_name() != NAME && s.get_name() != crate::agent::NAME)
+    {
         describe(&mut out, &format!("h6022 {}", sub.get_name()), sub, &[]);
     }
     if let Some(tool) = root.find_subcommand(crate::agent::NAME) {
-        let globals: Vec<&str> = tool.get_arguments().filter(|a| a.is_global_set()).map(|a| a.get_id().as_str()).collect();
-        out += &format!("\n## h6022 tool: {}\n\nOpzioni di collegamento, valide per ogni strumento:\n", about(tool));
+        let globals: Vec<&str> = tool
+            .get_arguments()
+            .filter(|a| a.is_global_set())
+            .map(|a| a.get_id().as_str())
+            .collect();
+        out += &format!(
+            "\n## h6022 tool: {}\n\nOpzioni di collegamento, valide per ogni strumento:\n",
+            about(tool)
+        );
         for arg in tool.get_arguments().filter(|a| a.is_global_set()) {
             out += &option(arg);
         }
         for sub in tool.get_subcommands().filter(|s| s.get_name() != NAME) {
-            describe(&mut out, &format!("h6022 tool {}", sub.get_name()), sub, &globals);
+            describe(
+                &mut out,
+                &format!("h6022 tool {}", sub.get_name()),
+                sub,
+                &globals,
+            );
         }
     }
     print!("{out}");
@@ -81,17 +96,29 @@ fn option(arg: &Arg) -> String {
         None => format!("    <{}>", arg.get_id()),
     };
     if let Some(help) = arg.get_help() {
-        let help = help.to_string().split_whitespace().collect::<Vec<_>>().join(" ");
+        let help = help
+            .to_string()
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
         line += &format!("  {help}");
     }
     if arg.is_required_set() {
         line += " [obbligatoria]";
     }
-    let values: Vec<String> = arg.get_possible_values().iter().map(|v| v.get_name().to_owned()).collect();
+    let values: Vec<String> = arg
+        .get_possible_values()
+        .iter()
+        .map(|v| v.get_name().to_owned())
+        .collect();
     if !values.is_empty() && arg.get_action().takes_values() {
         line += &format!(" [valori: {}]", values.join(", "));
     }
-    let defaults: Vec<String> = arg.get_default_values().iter().map(|v| v.to_string_lossy().into_owned()).collect();
+    let defaults: Vec<String> = arg
+        .get_default_values()
+        .iter()
+        .map(|v| v.to_string_lossy().into_owned())
+        .collect();
     if !defaults.is_empty() && arg.get_action().takes_values() {
         line += &format!(" [predefinito: {}]", defaults.join(", "));
     }

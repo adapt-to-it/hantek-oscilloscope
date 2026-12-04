@@ -64,13 +64,17 @@ impl Calibration {
 
                 // I byte estesi usati solo se presenti; 0x00 e 0xFF indicano cella non scritta.
                 if let Some(&b) = bytes.get(EXT_GAIN[i] + ch)
-                    && b != 0 && b != 255 {
-                        cal.gain[ch][i] *= 1.0 + (f32::from(b) - 128.0) / 500.0;
-                    }
+                    && b != 0
+                    && b != 255
+                {
+                    cal.gain[ch][i] *= 1.0 + (f32::from(b) - 128.0) / 500.0;
+                }
                 if let Some(&b) = bytes.get(EXT_OFFSET[i] + ch)
-                    && b != 0 && b != 255 {
-                        cal.offset[ch][i] += (f32::from(b) - 128.0) / 250.0;
-                    }
+                    && b != 0
+                    && b != 255
+                {
+                    cal.offset[ch][i] += (f32::from(b) - 128.0) / 250.0;
+                }
             }
         }
         cal
@@ -92,7 +96,13 @@ impl Calibration {
     }
 
     /// Converte un blocco di campioni grezzi in volt, scrivendo in `out` (che viene svuotato).
-    pub fn to_volts_slice(&self, channel: Channel, range: VoltageRange, raw: &[u8], out: &mut Vec<f32>) {
+    pub fn to_volts_slice(
+        &self,
+        channel: Channel,
+        range: VoltageRange,
+        raw: &[u8],
+        out: &mut Vec<f32>,
+    ) {
         // Una tabella dei 256 codici costa meno della conversione per campione sui blocchi lunghi.
         let table: [f32; 256] = std::array::from_fn(|r| self.to_volts(channel, range, r as u8));
         out.clear();
@@ -174,10 +184,16 @@ mod tests {
         assert_eq!(cal.to_volts(Channel::Ch1, VoltageRange::V5, 128), 0.0);
         // Range V5 (codice 1): 127 conteggi * 5.12 * 1.01 / 128.
         let expected = 127.0 * 5.12 * 1.01 / 128.0;
-        assert!(approx(cal.to_volts(Channel::Ch1, VoltageRange::V5, 255), expected));
+        assert!(approx(
+            cal.to_volts(Channel::Ch1, VoltageRange::V5, 255),
+            expected
+        ));
         // Range V0_5 (codice 10): stessa escursione, dieci volte più piccola.
         let expected_small = 127.0 * 5.12 / (10.0 * 128.0);
-        assert!(approx(cal.to_volts(Channel::Ch1, VoltageRange::V0_5, 255), expected_small));
+        assert!(approx(
+            cal.to_volts(Channel::Ch1, VoltageRange::V0_5, 255),
+            expected_small
+        ));
     }
 
     #[test]

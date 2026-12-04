@@ -51,9 +51,16 @@ pub enum TriggerKind {
     Edge { slope: Slope },
     /// Impulso di `polarity` rispetto a `level` la cui durata soddisfa `condition`.
     /// Il punto di trigger è la fine dell'impulso.
-    PulseWidth { polarity: Polarity, condition: WidthCondition },
+    PulseWidth {
+        polarity: Polarity,
+        condition: WidthCondition,
+    },
     /// Impulso che supera `low` ma torna indietro senza superare `high`.
-    Runt { polarity: Polarity, low: f32, high: f32 },
+    Runt {
+        polarity: Polarity,
+        low: f32,
+        high: f32,
+    },
     /// Il segnale entra (`enter` = true) o esce dalla fascia low..high.
     Window { low: f32, high: f32, enter: bool },
     /// Nessun fronte di `slope` per almeno `seconds`.
@@ -63,10 +70,19 @@ pub enum TriggerKind {
     /// Una condizione per canale, combinate con `op`. Il canale sorgente usa `level`,
     /// l'altro `other_level`. Scatta quando la combinazione diventa vera o quando un fronte
     /// richiesto avviene mentre la combinazione è vera.
-    Logic { op: LogicOp, conds: [LogicCond; 2], other_level: f32 },
+    Logic {
+        op: LogicOp,
+        conds: [LogicCond; 2],
+        other_level: f32,
+    },
     /// Fronte A sul canale sorgente (`level`), poi il primo fronte B sull'altro canale
     /// (`other_level`) che arriva almeno `delay` secondi dopo A. Il punto di trigger è B.
-    Sequence { slope_a: Slope, slope_b: Slope, other_level: f32, delay: f64 },
+    Sequence {
+        slope_a: Slope,
+        slope_b: Slope,
+        other_level: f32,
+        delay: f64,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

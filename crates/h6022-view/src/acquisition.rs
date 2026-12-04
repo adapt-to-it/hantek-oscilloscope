@@ -2,7 +2,8 @@
 //! Frequenza, record e portate restano derivati dalla vista (`settings::ViewSettings::apply`).
 
 use h6022_core::{
-    EngineConfig, Level, LogicCond, LogicOp, Polarity, Slope, TriggerConfig, TriggerKind, TriggerMode, WidthCondition,
+    EngineConfig, Level, LogicCond, LogicOp, Polarity, Slope, TriggerConfig, TriggerKind,
+    TriggerMode, WidthCondition,
 };
 use h6022_usb::{Channel, Coupling};
 use serde::{Deserialize, Serialize};
@@ -70,18 +71,51 @@ pub struct WidthSpec {
 
 /// Tipo di trigger, con tag `kind`: `{"kind":"edge","slope":"rising"}`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
 pub enum TriggerSpec {
-    Edge { slope: SlopeName },
-    PulseWidth { polarity: PolarityName, width: WidthSpec },
-    Runt { polarity: PolarityName, low: f32, high: f32 },
-    Window { low: f32, high: f32, enter: bool },
-    Timeout { slope: SlopeName, seconds: f64 },
-    Pattern { ch1: LevelName, ch2: LevelName },
+    Edge {
+        slope: SlopeName,
+    },
+    PulseWidth {
+        polarity: PolarityName,
+        width: WidthSpec,
+    },
+    Runt {
+        polarity: PolarityName,
+        low: f32,
+        high: f32,
+    },
+    Window {
+        low: f32,
+        high: f32,
+        enter: bool,
+    },
+    Timeout {
+        slope: SlopeName,
+        seconds: f64,
+    },
+    Pattern {
+        ch1: LevelName,
+        ch2: LevelName,
+    },
     /// Il canale sorgente usa `triggerLevel`, l'altro `otherLevel`.
-    Logic { op: LogicOpName, ch1: CondName, ch2: CondName, other_level: f32 },
+    Logic {
+        op: LogicOpName,
+        ch1: CondName,
+        ch2: CondName,
+        other_level: f32,
+    },
     /// A sul canale sorgente, B sull'altro canale a `otherLevel`, almeno `delay` secondi dopo A.
-    Sequence { slope_a: SlopeName, slope_b: SlopeName, other_level: f32, delay: f64 },
+    Sequence {
+        slope_a: SlopeName,
+        slope_b: SlopeName,
+        other_level: f32,
+        delay: f64,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -138,7 +172,11 @@ impl AcquisitionSettings {
         let source = match self.trigger_source {
             1 => Channel::Ch1,
             2 => Channel::Ch2,
-            other => return Err(format!("sorgente di trigger non valida: {other} (ammesse 1 e 2)")),
+            other => {
+                return Err(format!(
+                    "sorgente di trigger non valida: {other} (ammesse 1 e 2)"
+                ));
+            }
         };
         check_finite("livello di trigger", f64::from(self.trigger_level))?;
         check_non_negative("isteresi", f64::from(self.hysteresis))?;
@@ -146,7 +184,9 @@ impl AcquisitionSettings {
         let kind = trigger_kind(&self.trigger)?;
 
         let mut next = *config;
-        next.acquisition.coupling = self.ac.map(|ac| if ac { Coupling::Ac } else { Coupling::Dc });
+        next.acquisition.coupling = self
+            .ac
+            .map(|ac| if ac { Coupling::Ac } else { Coupling::Dc });
         next.probe = self.probe;
         next.pretrigger = self.pretrigger;
         next.mode = mode_from(self.mode);
@@ -228,22 +268,39 @@ fn level_from(level: LevelName) -> Level {
 
 fn trigger_spec(kind: TriggerKind) -> TriggerSpec {
     match kind {
-        TriggerKind::Edge { slope } => TriggerSpec::Edge { slope: slope_name(slope) },
-        TriggerKind::PulseWidth { polarity, condition } => TriggerSpec::PulseWidth {
+        TriggerKind::Edge { slope } => TriggerSpec::Edge {
+            slope: slope_name(slope),
+        },
+        TriggerKind::PulseWidth {
+            polarity,
+            condition,
+        } => TriggerSpec::PulseWidth {
             polarity: polarity_name(polarity),
             width: width_spec(condition),
         },
-        TriggerKind::Runt { polarity, low, high } => {
-            TriggerSpec::Runt { polarity: polarity_name(polarity), low, high }
-        }
+        TriggerKind::Runt {
+            polarity,
+            low,
+            high,
+        } => TriggerSpec::Runt {
+            polarity: polarity_name(polarity),
+            low,
+            high,
+        },
         TriggerKind::Window { low, high, enter } => TriggerSpec::Window { low, high, enter },
-        TriggerKind::Timeout { slope, seconds } => {
-            TriggerSpec::Timeout { slope: slope_name(slope), seconds }
-        }
-        TriggerKind::Pattern { ch1, ch2 } => {
-            TriggerSpec::Pattern { ch1: level_name(ch1), ch2: level_name(ch2) }
-        }
-        TriggerKind::Logic { op, conds, other_level } => TriggerSpec::Logic {
+        TriggerKind::Timeout { slope, seconds } => TriggerSpec::Timeout {
+            slope: slope_name(slope),
+            seconds,
+        },
+        TriggerKind::Pattern { ch1, ch2 } => TriggerSpec::Pattern {
+            ch1: level_name(ch1),
+            ch2: level_name(ch2),
+        },
+        TriggerKind::Logic {
+            op,
+            conds,
+            other_level,
+        } => TriggerSpec::Logic {
             op: match op {
                 LogicOp::And => LogicOpName::And,
                 LogicOp::Or => LogicOpName::Or,
@@ -252,7 +309,12 @@ fn trigger_spec(kind: TriggerKind) -> TriggerSpec {
             ch2: cond_name(conds[1]),
             other_level,
         },
-        TriggerKind::Sequence { slope_a, slope_b, other_level, delay } => TriggerSpec::Sequence {
+        TriggerKind::Sequence {
+            slope_a,
+            slope_b,
+            other_level,
+            delay,
+        } => TriggerSpec::Sequence {
             slope_a: slope_name(slope_a),
             slope_b: slope_name(slope_b),
             other_level,
@@ -263,27 +325,50 @@ fn trigger_spec(kind: TriggerKind) -> TriggerSpec {
 
 fn trigger_kind(spec: &TriggerSpec) -> Result<TriggerKind, String> {
     Ok(match spec {
-        TriggerSpec::Edge { slope } => TriggerKind::Edge { slope: slope_from(*slope) },
+        TriggerSpec::Edge { slope } => TriggerKind::Edge {
+            slope: slope_from(*slope),
+        },
         TriggerSpec::PulseWidth { polarity, width } => TriggerKind::PulseWidth {
             polarity: polarity_from(*polarity),
             condition: width_condition(width)?,
         },
-        TriggerSpec::Runt { polarity, low, high } => {
+        TriggerSpec::Runt {
+            polarity,
+            low,
+            high,
+        } => {
             check_band("runt", *low, *high)?;
-            TriggerKind::Runt { polarity: polarity_from(*polarity), low: *low, high: *high }
+            TriggerKind::Runt {
+                polarity: polarity_from(*polarity),
+                low: *low,
+                high: *high,
+            }
         }
         TriggerSpec::Window { low, high, enter } => {
             check_band("finestra", *low, *high)?;
-            TriggerKind::Window { low: *low, high: *high, enter: *enter }
+            TriggerKind::Window {
+                low: *low,
+                high: *high,
+                enter: *enter,
+            }
         }
         TriggerSpec::Timeout { slope, seconds } => {
             check_non_negative("timeout", *seconds)?;
-            TriggerKind::Timeout { slope: slope_from(*slope), seconds: *seconds }
+            TriggerKind::Timeout {
+                slope: slope_from(*slope),
+                seconds: *seconds,
+            }
         }
-        TriggerSpec::Pattern { ch1, ch2 } => {
-            TriggerKind::Pattern { ch1: level_from(*ch1), ch2: level_from(*ch2) }
-        }
-        TriggerSpec::Logic { op, ch1, ch2, other_level } => {
+        TriggerSpec::Pattern { ch1, ch2 } => TriggerKind::Pattern {
+            ch1: level_from(*ch1),
+            ch2: level_from(*ch2),
+        },
+        TriggerSpec::Logic {
+            op,
+            ch1,
+            ch2,
+            other_level,
+        } => {
             check_finite("livello dell'altro canale", f64::from(*other_level))?;
             if *ch1 == CondName::Ignore && *ch2 == CondName::Ignore {
                 return Err("trigger logico: serve una condizione su almeno un canale".into());
@@ -297,7 +382,12 @@ fn trigger_kind(spec: &TriggerSpec) -> Result<TriggerKind, String> {
                 other_level: *other_level,
             }
         }
-        TriggerSpec::Sequence { slope_a, slope_b, other_level, delay } => {
+        TriggerSpec::Sequence {
+            slope_a,
+            slope_b,
+            other_level,
+            delay,
+        } => {
             check_finite("livello dell'altro canale", f64::from(*other_level))?;
             check_non_negative("ritardo", *delay)?;
             TriggerKind::Sequence {
@@ -340,7 +430,11 @@ fn width_spec(condition: WidthCondition) -> WidthSpec {
         WidthCondition::Within(a, b) => ("within", a, b),
         WidthCondition::Outside(a, b) => ("outside", a, b),
     };
-    WidthSpec { op: op.to_string(), a, b }
+    WidthSpec {
+        op: op.to_string(),
+        a,
+        b,
+    }
 }
 
 fn width_condition(width: &WidthSpec) -> Result<WidthCondition, String> {
@@ -371,7 +465,9 @@ fn check_non_negative(nome: &str, valore: f64) -> Result<(), String> {
     if valore.is_finite() && valore >= 0.0 {
         Ok(())
     } else {
-        Err(format!("{nome} deve essere finito e non negativo: {valore}"))
+        Err(format!(
+            "{nome} deve essere finito e non negativo: {valore}"
+        ))
     }
 }
 
@@ -380,7 +476,9 @@ fn check_band(nome: &str, low: f32, high: f32) -> Result<(), String> {
     check_finite(&format!("{nome}: livello basso"), f64::from(low))?;
     check_finite(&format!("{nome}: livello alto"), f64::from(high))?;
     if high <= low {
-        return Err(format!("{nome}: alto ({high}) deve essere maggiore di basso ({low})"));
+        return Err(format!(
+            "{nome}: alto ({high}) deve essere maggiore di basso ({low})"
+        ));
     }
     Ok(())
 }
@@ -410,29 +508,71 @@ mod tests {
 
     fn all_variants() -> Vec<TriggerSpec> {
         vec![
-            TriggerSpec::Edge { slope: SlopeName::Falling },
-            TriggerSpec::PulseWidth {
-                polarity: PolarityName::Negative,
-                width: WidthSpec { op: "less".into(), a: 1e-6, b: 0.0 },
-            },
-            TriggerSpec::PulseWidth {
-                polarity: PolarityName::Positive,
-                width: WidthSpec { op: "greater".into(), a: 2e-6, b: 0.0 },
-            },
-            TriggerSpec::PulseWidth {
-                polarity: PolarityName::Positive,
-                width: WidthSpec { op: "within".into(), a: 1e-6, b: 5e-6 },
+            TriggerSpec::Edge {
+                slope: SlopeName::Falling,
             },
             TriggerSpec::PulseWidth {
                 polarity: PolarityName::Negative,
-                width: WidthSpec { op: "outside".into(), a: 1e-6, b: 5e-6 },
+                width: WidthSpec {
+                    op: "less".into(),
+                    a: 1e-6,
+                    b: 0.0,
+                },
             },
-            TriggerSpec::Runt { polarity: PolarityName::Positive, low: -0.5, high: 1.2 },
-            TriggerSpec::Window { low: 0.2, high: 1.8, enter: false },
-            TriggerSpec::Timeout { slope: SlopeName::Either, seconds: 0.01 },
-            TriggerSpec::Pattern { ch1: LevelName::High, ch2: LevelName::Any },
-            TriggerSpec::Logic { op: LogicOpName::Or, ch1: CondName::Rising, ch2: CondName::Low, other_level: 2.5 },
-            TriggerSpec::Logic { op: LogicOpName::And, ch1: CondName::Ignore, ch2: CondName::Either, other_level: -1.0 },
+            TriggerSpec::PulseWidth {
+                polarity: PolarityName::Positive,
+                width: WidthSpec {
+                    op: "greater".into(),
+                    a: 2e-6,
+                    b: 0.0,
+                },
+            },
+            TriggerSpec::PulseWidth {
+                polarity: PolarityName::Positive,
+                width: WidthSpec {
+                    op: "within".into(),
+                    a: 1e-6,
+                    b: 5e-6,
+                },
+            },
+            TriggerSpec::PulseWidth {
+                polarity: PolarityName::Negative,
+                width: WidthSpec {
+                    op: "outside".into(),
+                    a: 1e-6,
+                    b: 5e-6,
+                },
+            },
+            TriggerSpec::Runt {
+                polarity: PolarityName::Positive,
+                low: -0.5,
+                high: 1.2,
+            },
+            TriggerSpec::Window {
+                low: 0.2,
+                high: 1.8,
+                enter: false,
+            },
+            TriggerSpec::Timeout {
+                slope: SlopeName::Either,
+                seconds: 0.01,
+            },
+            TriggerSpec::Pattern {
+                ch1: LevelName::High,
+                ch2: LevelName::Any,
+            },
+            TriggerSpec::Logic {
+                op: LogicOpName::Or,
+                ch1: CondName::Rising,
+                ch2: CondName::Low,
+                other_level: 2.5,
+            },
+            TriggerSpec::Logic {
+                op: LogicOpName::And,
+                ch1: CondName::Ignore,
+                ch2: CondName::Either,
+                other_level: -1.0,
+            },
             TriggerSpec::Sequence {
                 slope_a: SlopeName::Rising,
                 slope_b: SlopeName::Falling,
@@ -448,7 +588,11 @@ mod tests {
             let settings = settings_with(trigger.clone());
             let mut config = base();
             settings.apply(&mut config).unwrap();
-            assert_eq!(AcquisitionSettings::from_config(&config), settings, "{trigger:?}");
+            assert_eq!(
+                AcquisitionSettings::from_config(&config),
+                settings,
+                "{trigger:?}"
+            );
         }
     }
 
@@ -473,31 +617,51 @@ mod tests {
             Box::new(|s| {
                 s.trigger = TriggerSpec::PulseWidth {
                     polarity: PolarityName::Positive,
-                    width: WidthSpec { op: "bogus".into(), a: 1e-6, b: 0.0 },
+                    width: WidthSpec {
+                        op: "bogus".into(),
+                        a: 1e-6,
+                        b: 0.0,
+                    },
                 }
             }),
             Box::new(|s| {
                 s.trigger = TriggerSpec::PulseWidth {
                     polarity: PolarityName::Positive,
-                    width: WidthSpec { op: "less".into(), a: f64::NAN, b: 0.0 },
+                    width: WidthSpec {
+                        op: "less".into(),
+                        a: f64::NAN,
+                        b: 0.0,
+                    },
                 }
             }),
             Box::new(|s| {
                 s.trigger = TriggerSpec::PulseWidth {
                     polarity: PolarityName::Positive,
-                    width: WidthSpec { op: "greater".into(), a: -1.0, b: 0.0 },
+                    width: WidthSpec {
+                        op: "greater".into(),
+                        a: -1.0,
+                        b: 0.0,
+                    },
                 }
             }),
             Box::new(|s| {
                 s.trigger = TriggerSpec::PulseWidth {
                     polarity: PolarityName::Positive,
-                    width: WidthSpec { op: "within".into(), a: 2e-6, b: 2e-6 },
+                    width: WidthSpec {
+                        op: "within".into(),
+                        a: 2e-6,
+                        b: 2e-6,
+                    },
                 }
             }),
             Box::new(|s| {
                 s.trigger = TriggerSpec::PulseWidth {
                     polarity: PolarityName::Positive,
-                    width: WidthSpec { op: "outside".into(), a: 2e-6, b: 1e-6 },
+                    width: WidthSpec {
+                        op: "outside".into(),
+                        a: 2e-6,
+                        b: 1e-6,
+                    },
                 }
             }),
             Box::new(|s| {
@@ -514,9 +678,18 @@ mod tests {
                     high: 1.0,
                 }
             }),
-            Box::new(|s| s.trigger = TriggerSpec::Window { low: 1.8, high: 0.2, enter: true }),
             Box::new(|s| {
-                s.trigger = TriggerSpec::Timeout { slope: SlopeName::Rising, seconds: -1.0 }
+                s.trigger = TriggerSpec::Window {
+                    low: 1.8,
+                    high: 0.2,
+                    enter: true,
+                }
+            }),
+            Box::new(|s| {
+                s.trigger = TriggerSpec::Timeout {
+                    slope: SlopeName::Rising,
+                    seconds: -1.0,
+                }
             }),
             Box::new(|s| {
                 s.trigger = TriggerSpec::Logic {
@@ -544,11 +717,15 @@ mod tests {
             }),
         ];
         for caso in &casi {
-            let mut settings = settings_with(TriggerSpec::Edge { slope: SlopeName::Rising });
+            let mut settings = settings_with(TriggerSpec::Edge {
+                slope: SlopeName::Rising,
+            });
             caso(&mut settings);
             let mut config = base();
             let prima = config;
-            let err = settings.apply(&mut config).expect_err("doveva essere rifiutato");
+            let err = settings
+                .apply(&mut config)
+                .expect_err("doveva essere rifiutato");
             assert!(!err.is_empty());
             assert_eq!(config, prima, "config cambiata dopo l'errore: {err}");
         }
@@ -556,7 +733,9 @@ mod tests {
 
     #[test]
     fn messaggio_di_errore_in_italiano() {
-        let mut settings = settings_with(TriggerSpec::Edge { slope: SlopeName::Rising });
+        let mut settings = settings_with(TriggerSpec::Edge {
+            slope: SlopeName::Rising,
+        });
         settings.probe[0] = 5.0;
         let err = settings.apply(&mut base()).unwrap_err();
         assert!(err.starts_with("sonda non valida"), "{err}");
@@ -569,8 +748,13 @@ mod serde_tests {
 
     #[test]
     fn edge_json_uses_kind_tag() {
-        let spec = TriggerSpec::Edge { slope: SlopeName::Rising };
-        assert_eq!(serde_json::to_string(&spec).unwrap(), r#"{"kind":"edge","slope":"rising"}"#);
+        let spec = TriggerSpec::Edge {
+            slope: SlopeName::Rising,
+        };
+        assert_eq!(
+            serde_json::to_string(&spec).unwrap(),
+            r#"{"kind":"edge","slope":"rising"}"#
+        );
         let pw: TriggerSpec =
             serde_json::from_str(r#"{"kind":"pulseWidth","polarity":"positive","width":{"op":"greater","a":0.001,"b":0}}"#)
                 .unwrap();

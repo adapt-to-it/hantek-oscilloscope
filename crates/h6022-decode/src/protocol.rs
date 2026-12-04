@@ -14,7 +14,10 @@ pub enum Protocol {
     Can(CanConfig),
     OneWire,
     /// Periodo di bit (`None`: stima automatica) e convenzione IEEE.
-    Manchester { bit_period_s: Option<f64>, ieee: bool },
+    Manchester {
+        bit_period_s: Option<f64>,
+        ieee: bool,
+    },
     Pwm,
     Servo,
     IrNec,
@@ -59,7 +62,9 @@ pub fn decode(
         }
         Protocol::Can(config) => can::decode(&trace, config),
         Protocol::OneWire => onewire::decode(&trace),
-        Protocol::Manchester { bit_period_s, ieee } => manchester::decode(&trace, *bit_period_s, *ieee),
+        Protocol::Manchester { bit_period_s, ieee } => {
+            manchester::decode(&trace, *bit_period_s, *ieee)
+        }
         Protocol::Pwm => pwm::annotate(&trace),
         Protocol::Servo => pwm::decode_servo(&trace),
         Protocol::IrNec => ir::decode_nec(&trace),
@@ -79,8 +84,14 @@ pub fn summary(annotations: &[Annotation]) -> String {
     let mut text = format!("{} byte, {} errori", bytes.len(), errors);
     if !bytes.is_empty() {
         text.push_str(&format!(": {}", hex.join(" ")));
-        if bytes.iter().all(|b| (0x20..0x7f).contains(b) || *b == b'\n' || *b == b'\r') {
-            text.push_str(&format!(" \"{}\"", String::from_utf8_lossy(&bytes).escape_default()));
+        if bytes
+            .iter()
+            .all(|b| (0x20..0x7f).contains(b) || *b == b'\n' || *b == b'\r')
+        {
+            text.push_str(&format!(
+                " \"{}\"",
+                String::from_utf8_lossy(&bytes).escape_default()
+            ));
         }
     }
     text

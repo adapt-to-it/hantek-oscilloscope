@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
 
-use rustfft::{num_complex::Complex, Fft, FftPlanner};
+use rustfft::{Fft, FftPlanner, num_complex::Complex};
 
 use crate::waveform::Waveform;
 
@@ -36,7 +36,13 @@ pub struct Peak {
 const HANN: &[f64] = &[0.5, 0.5];
 const HAMMING: &[f64] = &[0.54, 0.46];
 const BLACKMAN_HARRIS: &[f64] = &[0.35875, 0.48829, 0.14128, 0.01168];
-const FLAT_TOP: &[f64] = &[0.21557895, 0.41663158, 0.277263158, 0.083578947, 0.006947368];
+const FLAT_TOP: &[f64] = &[
+    0.21557895,
+    0.41663158,
+    0.277263158,
+    0.083578947,
+    0.006947368,
+];
 
 /// Valore della serie di coseni con segni alternati alla posizione `i` di una finestra di lunghezza `n`.
 fn cosine_sum(a: &[f64], i: usize, n: usize) -> f64 {
@@ -72,7 +78,11 @@ fn cached_window(window: Window, n: usize) -> Arc<Vec<f32>> {
     if cache.len() >= CACHE_MAX && !cache.contains_key(&(window, n)) {
         cache.clear();
     }
-    Arc::clone(cache.entry((window, n)).or_insert_with(|| Arc::new(window.coefficients(n))))
+    Arc::clone(
+        cache
+            .entry((window, n))
+            .or_insert_with(|| Arc::new(window.coefficients(n))),
+    )
 }
 
 fn cached_plan(n: usize) -> Arc<dyn Fft<f32>> {
@@ -81,7 +91,11 @@ fn cached_plan(n: usize) -> Arc<dyn Fft<f32>> {
     if plans.len() >= CACHE_MAX && !plans.contains_key(&n) {
         plans.clear();
     }
-    Arc::clone(plans.entry(n).or_insert_with(|| planner.plan_fft_forward(n)))
+    Arc::clone(
+        plans
+            .entry(n)
+            .or_insert_with(|| planner.plan_fft_forward(n)),
+    )
 }
 
 impl Window {
@@ -244,9 +258,7 @@ impl Spectrum {
         let centre = (hz / self.bin_hz).round() as usize;
         let lo = centre.saturating_sub(2);
         let hi = (centre + 2).min(self.vrms.len() - 1);
-        (lo..=hi)
-            .map(|k| self.vrms[k] as f64)
-            .fold(0.0, f64::max)
+        (lo..=hi).map(|k| self.vrms[k] as f64).fold(0.0, f64::max)
     }
 }
 
@@ -263,7 +275,11 @@ mod tests {
         let samples = (0..1000)
             .map(|i| (2.0 * std::f64::consts::PI * 1000.0 * i as f64 / 100_000.0).sin() as f32)
             .collect();
-        let wave = Waveform { samples, sample_rate: 100_000.0, t0: 0.0 };
+        let wave = Waveform {
+            samples,
+            sample_rate: 100_000.0,
+            t0: 0.0,
+        };
         assert_eq!(spectrum(&wave, Window::FlatTop).thd_pct(1000.0), None);
     }
 
@@ -285,11 +301,7 @@ mod tests {
         let samples = (0..N)
             .map(|i| {
                 let phase = (f * i as f64 / FS).fract();
-                if phase < 0.5 {
-                    1.0
-                } else {
-                    -1.0
-                }
+                if phase < 0.5 { 1.0 } else { -1.0 }
             })
             .collect();
         Waveform {

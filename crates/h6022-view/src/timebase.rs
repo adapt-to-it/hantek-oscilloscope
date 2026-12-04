@@ -9,8 +9,8 @@ pub const MAX_RECORD: usize = 1_000_000;
 pub const MIN_RECORD: usize = 1_000;
 
 const TIME_STEPS: &[f64] = &[
-    1e-7, 2e-7, 5e-7, 1e-6, 2e-6, 5e-6, 1e-5, 2e-5, 5e-5, 1e-4, 2e-4, 5e-4, 1e-3, 2e-3, 5e-3, 1e-2, 2e-2, 5e-2,
-    1e-1, 2e-1, 5e-1, 1.0, 2.0, 5.0, 10.0,
+    1e-7, 2e-7, 5e-7, 1e-6, 2e-6, 5e-6, 1e-5, 2e-5, 5e-5, 1e-4, 2e-4, 5e-4, 1e-3, 2e-3, 5e-3, 1e-2,
+    2e-2, 5e-2, 1e-1, 2e-1, 5e-1, 1.0, 2.0, 5.0, 10.0,
 ];
 
 const VOLT_STEPS: &[f32] = &[0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1.0, 2.0, 5.0];
@@ -93,10 +93,15 @@ pub fn acquisition_for(time_per_div: f64, mode: ChannelMode) -> (SampleRate, usi
 /// all'ingresso dell'oscilloscopio (volt della sonda divisi per `probe`). Se nessuna basta, V5.
 pub fn range_for(volts_per_div: f32, offset_div: f32, probe: f32) -> VoltageRange {
     let coverage = (4.0 + offset_div.abs()) * volts_per_div / probe;
-    [VoltageRange::V0_5, VoltageRange::V1, VoltageRange::V2_5, VoltageRange::V5]
-        .into_iter()
-        .find(|range| range.half_span_volts() >= coverage)
-        .unwrap_or(VoltageRange::V5)
+    [
+        VoltageRange::V0_5,
+        VoltageRange::V1,
+        VoltageRange::V2_5,
+        VoltageRange::V5,
+    ]
+    .into_iter()
+    .find(|range| range.half_span_volts() >= coverage)
+    .unwrap_or(VoltageRange::V5)
 }
 
 /// "100 ns", "2 µs", "50 ms", "1 s"; negativi con il segno meno. Tre cifre significative al massimo.
@@ -104,18 +109,35 @@ pub fn format_time(seconds: f64) -> String {
     scaled(
         seconds,
         "0 s",
-        &[(1e-6, 1e9, "ns"), (1e-3, 1e6, "µs"), (1.0, 1e3, "ms"), (f64::INFINITY, 1.0, "s")],
+        &[
+            (1e-6, 1e9, "ns"),
+            (1e-3, 1e6, "µs"),
+            (1.0, 1e3, "ms"),
+            (f64::INFINITY, 1.0, "s"),
+        ],
     )
 }
 
 /// "10 mV", "1.5 V". Tre cifre significative al massimo.
 pub fn format_volts(volts: f32) -> String {
-    scaled(f64::from(volts), "0 V", &[(1.0, 1e3, "mV"), (f64::INFINITY, 1.0, "V")])
+    scaled(
+        f64::from(volts),
+        "0 V",
+        &[(1.0, 1e3, "mV"), (f64::INFINITY, 1.0, "V")],
+    )
 }
 
 /// "50 Hz", "11 kHz", "1.2 MHz". Tre cifre significative al massimo.
 pub fn format_hz(hz: f64) -> String {
-    scaled(hz, "0 Hz", &[(1e3, 1.0, "Hz"), (1e6, 1e-3, "kHz"), (f64::INFINITY, 1e-6, "MHz")])
+    scaled(
+        hz,
+        "0 Hz",
+        &[
+            (1e3, 1.0, "Hz"),
+            (1e6, 1e-3, "kHz"),
+            (f64::INFINITY, 1e-6, "MHz"),
+        ],
+    )
 }
 
 /// Valore con segno nell'unità della prima soglia non superata. `tiers` è (soglia, fattore, unità)
@@ -195,7 +217,10 @@ mod tests {
         assert_eq!(step(steps, last, 1), last);
         let volts = volt_steps();
         assert_eq!(step(volts, volts[0], -1), volts[0]);
-        assert_eq!(step(volts, volts[volts.len() - 1], 1), volts[volts.len() - 1]);
+        assert_eq!(
+            step(volts, volts[volts.len() - 1], 1),
+            volts[volts.len() - 1]
+        );
     }
 
     #[test]

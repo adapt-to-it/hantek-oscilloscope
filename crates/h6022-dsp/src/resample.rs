@@ -108,11 +108,7 @@ mod tests {
         for (k, &y) in out.iter().enumerate().take(761).skip(40) {
             let pos = k as f64 / factor as f64;
             let truth = (2.0 * PI * pos / 20.0).sin();
-            assert!(
-                (y as f64 - truth).abs() < 0.01,
-                "k={k}: {} vs {truth}",
-                y
-            );
+            assert!((y as f64 - truth).abs() < 0.01, "k={k}: {} vs {truth}", y);
         }
     }
 

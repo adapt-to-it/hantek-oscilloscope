@@ -24,32 +24,51 @@ pub struct ServerHandle {
 
 /// Fa il bind su `config.addr` prima di restituire: un errore di porta occupata arriva qui.
 /// `source` è "hardware" o "simulator".
-pub fn spawn(engine: EngineHandle, source: &'static str, config: ServerConfig) -> anyhow::Result<ServerHandle> {
+pub fn spawn(
+    engine: EngineHandle,
+    source: &'static str,
+    config: ServerConfig,
+) -> anyhow::Result<ServerHandle> {
     let listener = StdTcpListener::bind(config.addr)?;
     listener.set_nonblocking(true)?;
     let addr = listener.local_addr()?;
 
     let recorder = Arc::new(Mutex::new(None));
-    let state = AppState { engine, source, addr, recorder: Arc::clone(&recorder) };
+    let state = AppState {
+        engine,
+        source,
+        addr,
+        recorder: Arc::clone(&recorder),
+    };
     let cancel = CancellationToken::new();
     let token = cancel.clone();
 
-    let thread = thread::Builder::new().name("h6022-server".into()).spawn(move || {
-        let runtime = tokio::runtime::Builder::new_multi_thread()
-            .worker_threads(2)
-            .enable_all()
-            .build()
-            .expect("runtime tokio del server");
-        runtime.block_on(async move {
-            let listener = tokio::net::TcpListener::from_std(listener).expect("listener tokio");
-            let app = router(state, token.clone());
-            if let Err(e) = axum::serve(listener, app).with_graceful_shutdown(token.cancelled_owned()).await {
-                eprintln!("server HTTP interrotto: {e}");
-            }
-        });
-    })?;
+    let thread = thread::Builder::new()
+        .name("h6022-server".into())
+        .spawn(move || {
+            let runtime = tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(2)
+                .enable_all()
+                .build()
+                .expect("runtime tokio del server");
+            runtime.block_on(async move {
+                let listener = tokio::net::TcpListener::from_std(listener).expect("listener tokio");
+                let app = router(state, token.clone());
+                if let Err(e) = axum::serve(listener, app)
+                    .with_graceful_shutdown(token.cancelled_owned())
+                    .await
+                {
+                    eprintln!("server HTTP interrotto: {e}");
+                }
+            });
+        })?;
 
-    Ok(ServerHandle { addr, cancel, thread: Some(thread), recorder })
+    Ok(ServerHandle {
+        addr,
+        cancel,
+        thread: Some(thread),
+        recorder,
+    })
 }
 
 fn router(state: AppState, cancel: CancellationToken) -> Router {
@@ -81,7 +100,11 @@ impl ServerHandle {
     pub fn shutdown(mut self) {
         self.cancel.cancel();
         self.join();
-        let recording = self.recorder.lock().unwrap_or_else(|e| e.into_inner()).take();
+        let recording = self
+            .recorder
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take();
         if let Some(recording) = recording {
             let _ = recording.stop();
         }

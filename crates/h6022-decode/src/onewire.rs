@@ -50,7 +50,12 @@ pub fn decode(trace: &LogicTrace) -> Vec<Annotation> {
         }
         let us = (end - start) as f64 * us_per_sample;
         if us >= 480.0 {
-            out.push(Annotation::new(trace.time(start), trace.time(end), "reset", "reset"));
+            out.push(Annotation::new(
+                trace.time(start),
+                trace.time(end),
+                "reset",
+                "reset",
+            ));
             state = State::AwaitPresence;
             reset_end = end;
             byte = 0;
@@ -62,12 +67,22 @@ pub fn decode(trace: &LogicTrace) -> Vec<Annotation> {
             State::Idle => {}
             State::AwaitPresence => {
                 if (60.0..=240.0).contains(&us) {
-                    out.push(Annotation::new(trace.time(start), trace.time(end), "presence", "presence"));
+                    out.push(Annotation::new(
+                        trace.time(start),
+                        trace.time(end),
+                        "presence",
+                        "presence",
+                    ));
                     state = State::Bits;
                 } else {
                     out.push(
-                        Annotation::new(trace.time(reset_end), trace.time(start), "error", "nessuna presenza")
-                            .as_error(),
+                        Annotation::new(
+                            trace.time(reset_end),
+                            trace.time(start),
+                            "error",
+                            "nessuna presenza",
+                        )
+                        .as_error(),
                     );
                     state = State::Idle;
                 }
@@ -78,7 +93,15 @@ pub fn decode(trace: &LogicTrace) -> Vec<Annotation> {
                 } else if (60.0..=120.0).contains(&us) {
                     false
                 } else {
-                    out.push(Annotation::new(trace.time(start), trace.time(end), "error", "tempo non valido").as_error());
+                    out.push(
+                        Annotation::new(
+                            trace.time(start),
+                            trace.time(end),
+                            "error",
+                            "tempo non valido",
+                        )
+                        .as_error(),
+                    );
                     byte = 0;
                     nbits = 0;
                     continue;
@@ -107,7 +130,15 @@ pub fn decode(trace: &LogicTrace) -> Vec<Annotation> {
     }
     if state == State::AwaitPresence {
         // Reset senza alcun tratto basso successivo: nessun dispositivo risponde.
-        out.push(Annotation::new(trace.time(reset_end), trace.time(trace.len), "error", "nessuna presenza").as_error());
+        out.push(
+            Annotation::new(
+                trace.time(reset_end),
+                trace.time(trace.len),
+                "error",
+                "nessuna presenza",
+            )
+            .as_error(),
+        );
     }
     out
 }
@@ -131,7 +162,13 @@ mod tests {
 
     /// Reset con presenza: alto, basso 480 µs, alto, basso 100 µs (presenza), alto.
     fn reset_and_presence() -> Vec<(bool, f64)> {
-        vec![(true, 10.0), (false, 480.0), (true, 70.0), (false, 100.0), (true, 400.0)]
+        vec![
+            (true, 10.0),
+            (false, 480.0),
+            (true, 70.0),
+            (false, 100.0),
+            (true, 400.0),
+        ]
     }
 
     /// Slot di scrittura di un byte, LSB per primo: bit 1 basso 6 µs, bit 0 basso 60 µs.
@@ -155,8 +192,14 @@ mod tests {
         let out = decode(&trace_from_runs(&runs));
         assert!(out.iter().any(|a| a.kind == "reset"));
         assert!(out.iter().any(|a| a.kind == "presence"));
-        assert!(out.iter().any(|a| a.kind == "command" && a.text == "0xCC SKIP ROM" && a.value == Some(0xCC)));
-        assert!(out.iter().any(|a| a.kind == "data" && a.text == "0x44" && a.value == Some(0x44)));
+        assert!(
+            out.iter()
+                .any(|a| a.kind == "command" && a.text == "0xCC SKIP ROM" && a.value == Some(0xCC))
+        );
+        assert!(
+            out.iter()
+                .any(|a| a.kind == "data" && a.text == "0x44" && a.value == Some(0x44))
+        );
         assert!(out.iter().all(|a| !a.error));
     }
 
@@ -165,6 +208,9 @@ mod tests {
         let runs = vec![(true, 10.0), (false, 480.0), (true, 500.0)];
         let out = decode(&trace_from_runs(&runs));
         assert!(out.iter().any(|a| a.kind == "reset"));
-        assert!(out.iter().any(|a| a.kind == "error" && a.text == "nessuna presenza" && a.error));
+        assert!(
+            out.iter()
+                .any(|a| a.kind == "error" && a.text == "nessuna presenza" && a.error)
+        );
     }
 }

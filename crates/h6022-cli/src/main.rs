@@ -22,13 +22,11 @@ use h6022_core::{
 };
 use h6022_dsp::{Measurements, Waveform, Window};
 use h6022_usb::{
-    AcquisitionConfig, Block, Channel, ChannelMode, Coupling, Hantek6022, SampleRate,
-    StreamConfig, StreamStats, VoltageRange, fault,
+    AcquisitionConfig, Block, Channel, ChannelMode, Coupling, Hantek6022, SampleRate, StreamConfig,
+    StreamStats, VoltageRange, fault,
 };
 
-use parse::{
-    parse_channels, parse_mode, parse_range, parse_rate, parse_trigger_source, parse_u16,
-};
+use parse::{parse_channels, parse_mode, parse_range, parse_rate, parse_trigger_source, parse_u16};
 
 #[derive(Parser)]
 #[command(
@@ -170,7 +168,12 @@ fn main() -> Result<()> {
     match matches.subcommand() {
         Some((agent::NAME, sub)) => return agent::run(&tools, sub),
         Some((guide::NAME, sub)) => {
-            let path: Vec<String> = sub.get_many::<String>("command").into_iter().flatten().cloned().collect();
+            let path: Vec<String> = sub
+                .get_many::<String>("command")
+                .into_iter()
+                .flatten()
+                .cloned()
+                .collect();
             return guide::run(root(), &path);
         }
         _ => {}
@@ -213,8 +216,16 @@ fn main() -> Result<()> {
         } => bench(rate, channels, seconds),
         Command::Eeprom { offset, len } => eeprom(offset, len),
         Command::Measure(args) => run_measure(&args),
-        Command::Serve { port, sim, stop_on_stdin_eof } => serve(port, sim, stop_on_stdin_eof),
-        Command::McpProxy { port, sim, no_spawn } => mcp_proxy(port, sim, no_spawn),
+        Command::Serve {
+            port,
+            sim,
+            stop_on_stdin_eof,
+        } => serve(port, sim, stop_on_stdin_eof),
+        Command::McpProxy {
+            port,
+            sim,
+            no_spawn,
+        } => mcp_proxy(port, sim, no_spawn),
     }
 }
 
@@ -248,7 +259,10 @@ fn info() -> Result<()> {
     let cal = dev.calibration();
     println!();
     println!("Calibrazione (offset in conteggi ADC, gain):");
-    println!("{:<8}{:<12}{:>12}{:>12}", "canale", "portata", "offset", "gain");
+    println!(
+        "{:<8}{:<12}{:>12}{:>12}",
+        "canale", "portata", "offset", "gain"
+    );
     for (i, channel) in [Channel::Ch1, Channel::Ch2].into_iter().enumerate() {
         for range in VoltageRange::all() {
             println!(
@@ -375,7 +389,10 @@ fn bench(rate: SampleRate, mode: ChannelMode, seconds: f64) -> Result<()> {
             "FIFO piena: {n} volte (contatore modulo 65536); segmenti ricevuti: {}, ognuno senza perdite",
             stats.segments
         ),
-        None => println!("FIFO piena: non rilevabile con il firmware {:#06x}", dev.firmware_version()),
+        None => println!(
+            "FIFO piena: non rilevabile con il firmware {:#06x}",
+            dev.firmware_version()
+        ),
     }
     if let Some(info) = dev.firmware_info()?
         && info.fault != fault::NONE
@@ -413,7 +430,10 @@ fn serve(port: u16, sim: bool, stop_on_stdin_eof: bool) -> Result<()> {
     let (source, name): (Box<dyn SampleSource>, &'static str) = if sim {
         (Box::new(SimulatedSource::bench_default()), "simulator")
     } else {
-        (Box::new(HardwareSource::open().context("apertura dell'Hantek 6022BE")?), "hardware")
+        (
+            Box::new(HardwareSource::open().context("apertura dell'Hantek 6022BE")?),
+            "hardware",
+        )
     };
     let config = EngineConfig {
         acquisition: AcquisitionConfig {
@@ -424,7 +444,9 @@ fn serve(port: u16, sim: bool, stop_on_stdin_eof: bool) -> Result<()> {
         },
         trigger: TriggerConfig {
             source: Channel::Ch1,
-            kind: TriggerKind::Edge { slope: Slope::Rising },
+            kind: TriggerKind::Edge {
+                slope: Slope::Rising,
+            },
             level: 1.5,
             hysteresis: TRIGGER_HYSTERESIS,
             holdoff: 0.0,
@@ -467,12 +489,17 @@ fn mcp_proxy(port: u16, sim: bool, no_spawn: bool) -> Result<()> {
     let spawn = if no_spawn {
         None
     } else {
-        let mut args = ["serve", "--port", &port.to_string(), "--stop-on-stdin-eof"].map(String::from).to_vec();
+        let mut args = ["serve", "--port", &port.to_string(), "--stop-on-stdin-eof"]
+            .map(String::from)
+            .to_vec();
         if sim {
             args.push("--sim".to_string());
         }
         let program = std::env::current_exe().context("percorso dell'eseguibile")?;
-        Some(h6022_server::proxy::SpawnCommand { program: program.to_string_lossy().into_owned(), args })
+        Some(h6022_server::proxy::SpawnCommand {
+            program: program.to_string_lossy().into_owned(),
+            args,
+        })
     };
     let config = h6022_server::proxy::ProxyConfig {
         addr: std::net::SocketAddr::from(([127, 0, 0, 1], port)),

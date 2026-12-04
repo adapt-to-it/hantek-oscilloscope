@@ -88,7 +88,8 @@ mod tests {
         HexRecord {
             address: 0x0100,
             data: vec![
-                0x21, 0x46, 0x01, 0x36, 0x01, 0x21, 0x47, 0x01, 0x36, 0x00, 0x7E, 0xFE, 0x09, 0xD2, 0x19, 0x01,
+                0x21, 0x46, 0x01, 0x36, 0x01, 0x21, 0x47, 0x01, 0x36, 0x00, 0x7E, 0xFE, 0x09, 0xD2,
+                0x19, 0x01,
             ],
         }
     }
@@ -145,6 +146,9 @@ mod tests {
     #[test]
     fn inconsistent_length_is_error() {
         // Dichiara 0x10 byte ma ne contiene uno solo.
-        assert!(matches!(parse(":1001000021"), Err(Error::InvalidHex { line: 1, .. })));
+        assert!(matches!(
+            parse(":1001000021"),
+            Err(Error::InvalidHex { line: 1, .. })
+        ));
     }
 }

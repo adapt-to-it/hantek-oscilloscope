@@ -170,23 +170,39 @@ impl<'a> Frame<'a> {
 
     /// Un frame da SOF a fine EOF. Al ritorno `pos` è il primo bit dopo il frame.
     fn frame(&mut self) {
-        let Some((_, s0, s1)) = self.field(1, true) else { return };
+        let Some((_, s0, s1)) = self.field(1, true) else {
+            return;
+        };
         let a = self.ann(s0, s1, "start", "SOF");
         self.out.push(a);
 
-        let Some((base, id_s, base_e)) = self.field(11, true) else { return };
+        let Some((base, id_s, base_e)) = self.field(11, true) else {
+            return;
+        };
         // Dopo l'ID base: RTR nei frame standard, SRR in quelli estesi.
-        let Some((slot, slot_s, slot_e)) = self.field(1, true) else { return };
-        let Some((ide, _, _)) = self.field(1, true) else { return };
+        let Some((slot, slot_s, slot_e)) = self.field(1, true) else {
+            return;
+        };
+        let Some((ide, _, _)) = self.field(1, true) else {
+            return;
+        };
         let (id, rtr, id_e, rtr_span) = if ide == 1 {
-            let Some((ext, _, ext_e)) = self.field(18, true) else { return };
-            let Some((rtr, rs, re)) = self.field(1, true) else { return };
+            let Some((ext, _, ext_e)) = self.field(18, true) else {
+                return;
+            };
+            let Some((rtr, rs, re)) = self.field(1, true) else {
+                return;
+            };
             let Some(_) = self.field(1, true) else { return }; // r1
             ((base << 18) | ext, rtr == 1, ext_e, (rs, re))
         } else {
             (base, slot == 1, base_e, (slot_s, slot_e))
         };
-        let text = if ide == 1 { format!("0x{id:X} ext") } else { format!("0x{id:X}") };
+        let text = if ide == 1 {
+            format!("0x{id:X} ext")
+        } else {
+            format!("0x{id:X}")
+        };
         let a = self.ann(id_s, id_e, "id", text).with_value(id);
         self.out.push(a);
         if rtr {
@@ -195,17 +211,23 @@ impl<'a> Frame<'a> {
         }
 
         let Some(_) = self.field(1, true) else { return }; // r0
-        let Some((dlc, _, _)) = self.field(4, true) else { return };
+        let Some((dlc, _, _)) = self.field(4, true) else {
+            return;
+        };
         let len = if rtr { 0 } else { (dlc as usize).min(8) };
         for _ in 0..len {
-            let Some((b, s, e)) = self.field(8, true) else { return };
+            let Some((b, s, e)) = self.field(8, true) else {
+                return;
+            };
             let a = self.ann(s, e, "data", format!("0x{b:02X}")).with_value(b);
             self.out.push(a);
         }
 
         // Il CRC copre i bit destuffati da SOF alla fine dei dati.
         let calc = crc15(&self.covered);
-        let Some((rx, cs, ce)) = self.field(15, true) else { return };
+        let Some((rx, cs, ce)) = self.field(15, true) else {
+            return;
+        };
         let rx16 = rx as u16;
         let ok = rx16 == calc;
         let text = if ok {
@@ -221,14 +243,20 @@ impl<'a> Frame<'a> {
 
         // Delimitatore CRC (può essere preceduto da uno stuffing), slot ACK, delimitatore ACK.
         let Some(_) = self.field(1, true) else { return };
-        let Some((ack, as_, ae)) = self.field(1, false) else { return };
+        let Some((ack, as_, ae)) = self.field(1, false) else {
+            return;
+        };
         let kind = if ack == 0 { "ack" } else { "nack" };
         let a = self.ann(as_, ae, kind, kind);
         self.out.push(a);
-        let Some(_) = self.field(1, false) else { return };
+        let Some(_) = self.field(1, false) else {
+            return;
+        };
 
         // EOF: sette bit recessivi.
-        let Some((_, es, ee)) = self.field(7, false) else { return };
+        let Some((_, es, ee)) = self.field(7, false) else {
+            return;
+        };
         let a = self.ann(es, ee, "stop", "EOF");
         self.out.push(a);
     }
@@ -243,7 +271,10 @@ mod tests {
     const BIT: usize = 20;
 
     fn cfg() -> CanConfig {
-        CanConfig { bitrate: 500_000.0, inverted: false }
+        CanConfig {
+            bitrate: 500_000.0,
+            inverted: false,
+        }
     }
 
     fn push_bits(v: &mut Vec<bool>, value: u32, n: usize) {
@@ -303,7 +334,9 @@ mod tests {
     }
 
     fn from_levels(levels: &[bool]) -> LogicTrace {
-        let transitions = (1..levels.len()).filter(|&i| levels[i] != levels[i - 1]).collect();
+        let transitions = (1..levels.len())
+            .filter(|&i| levels[i] != levels[i - 1])
+            .collect();
         LogicTrace::from_transitions(FS, levels.len(), levels[0], transitions)
     }
 
@@ -324,7 +357,11 @@ mod tests {
         let id = anns.iter().find(|a| a.kind == "id").unwrap();
         assert_eq!(id.text, "0x123");
         assert_eq!(id.value, Some(0x123));
-        let data: Vec<u64> = anns.iter().filter(|a| a.kind == "data").filter_map(|a| a.value).collect();
+        let data: Vec<u64> = anns
+            .iter()
+            .filter(|a| a.kind == "data")
+            .filter_map(|a| a.value)
+            .collect();
         assert_eq!(data, vec![0x11, 0x22]);
         let crc = anns.iter().find(|a| a.kind == "crc").unwrap();
         assert!(!crc.error);

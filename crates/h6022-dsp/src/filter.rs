@@ -54,14 +54,7 @@ impl Biquad {
             ),
             // Guadagno 0 dB al centro (costante di picco unitario).
             FilterKind::BandPass => (alpha, 0.0, -alpha, 1.0 + alpha, -2.0 * cos, 1.0 - alpha),
-            FilterKind::Notch => (
-                1.0,
-                -2.0 * cos,
-                1.0,
-                1.0 + alpha,
-                -2.0 * cos,
-                1.0 - alpha,
-            ),
+            FilterKind::Notch => (1.0, -2.0 * cos, 1.0, 1.0 + alpha, -2.0 * cos, 1.0 - alpha),
         };
 
         Biquad {
@@ -105,7 +98,11 @@ pub fn apply(wave: &Waveform, kind: FilterKind, cutoff_hz: f64, q: f64) -> Wavef
 
 /// Media mobile centrata su `width` campioni (dispari; se pari usa width + 1).
 pub fn moving_average(wave: &Waveform, width: usize) -> Waveform {
-    let width = if width.is_multiple_of(2) { width + 1 } else { width };
+    let width = if width.is_multiple_of(2) {
+        width + 1
+    } else {
+        width
+    };
     let half = width / 2;
     let x = &wave.samples;
     let n = x.len();
@@ -149,7 +146,12 @@ mod tests {
             sample_rate: fs,
             t0: 0.0,
         };
-        let out = apply(&wave, FilterKind::LowPass, 1_000.0, std::f64::consts::FRAC_1_SQRT_2);
+        let out = apply(
+            &wave,
+            FilterKind::LowPass,
+            1_000.0,
+            std::f64::consts::FRAC_1_SQRT_2,
+        );
         // Salta il transitorio; la finestra copre un numero intero di periodi (100 campioni).
         let skip = 5_000;
         let gain_db = 20.0 * (rms(&out.samples[skip..]) / rms(&input[skip..])).log10();
@@ -163,7 +165,12 @@ mod tests {
             sample_rate: 1000.0,
             t0: 0.0,
         };
-        let out = apply(&wave, FilterKind::LowPass, 600.0, std::f64::consts::FRAC_1_SQRT_2);
+        let out = apply(
+            &wave,
+            FilterKind::LowPass,
+            600.0,
+            std::f64::consts::FRAC_1_SQRT_2,
+        );
         assert_eq!(out.samples, wave.samples);
     }
 

@@ -34,8 +34,10 @@ impl SampleSource for HardwareSource {
         self.device.stop()?;
         self.device.set_sample_rate(config.sample_rate)?;
         self.device.set_channel_mode(config.mode)?;
-        self.device.set_voltage_range(Channel::Ch1, config.range[0])?;
-        self.device.set_voltage_range(Channel::Ch2, config.range[1])?;
+        self.device
+            .set_voltage_range(Channel::Ch1, config.range[0])?;
+        self.device
+            .set_voltage_range(Channel::Ch2, config.range[1])?;
         self.device.set_coupling(Channel::Ch1, config.coupling[0])?;
         self.device.set_coupling(Channel::Ch2, config.coupling[1])?;
         let stream_config = StreamConfig::for_rate(config.sample_rate, config.mode);
@@ -95,7 +97,11 @@ mod device_tests {
             source.read(&mut block).expect("read");
             assert!(!block.ch1.is_empty() && block.ch1.len() == block.ch2.len());
             // Un trasferimento dura circa 40 ms: il primo blocco arriva ben prima del timeout.
-            assert!(started.elapsed() < Duration::from_millis(500), "{rate:?}: {:?}", started.elapsed());
+            assert!(
+                started.elapsed() < Duration::from_millis(500),
+                "{rate:?}: {:?}",
+                started.elapsed()
+            );
         }
         source.stop().expect("stop");
     }

@@ -58,7 +58,11 @@ pub fn stats(trace: &LogicTrace) -> Option<PwmStats> {
     }
     let n = c.len() as f64;
     let mean_period = c.iter().map(|x| x.period_s).sum::<f64>() / n;
-    let variance = c.iter().map(|x| (x.period_s - mean_period).powi(2)).sum::<f64>() / n;
+    let variance = c
+        .iter()
+        .map(|x| (x.period_s - mean_period).powi(2))
+        .sum::<f64>()
+        / n;
     Some(PwmStats {
         cycles: c.len(),
         frequency_hz: 1.0 / mean_period,
@@ -82,7 +86,8 @@ pub fn decode_servo(trace: &LogicTrace) -> Vec<Annotation> {
             if (0.0005..=0.0025).contains(&c.high_s) {
                 let angle = ((ms - 1.0) * 180.0).clamp(0.0, 180.0);
                 let text = format!("{ms:.2} ms ({angle:.0}°)").replace('.', ",");
-                Annotation::new(c.start_s, end, "data", text).with_value((c.high_s * 1e6).round() as u64)
+                Annotation::new(c.start_s, end, "data", text)
+                    .with_value((c.high_s * 1e6).round() as u64)
             } else {
                 let text = format!("{ms:.2} ms fuori intervallo").replace('.', ",");
                 Annotation::new(c.start_s, end, "error", text).as_error()
@@ -140,7 +145,9 @@ mod tests {
 
     #[test]
     fn servo_1_5_ms_is_90_degrees() {
-        let segs: Vec<(bool, usize)> = (0..5).flat_map(|_| [(false, 18500), (true, 1500)]).collect();
+        let segs: Vec<(bool, usize)> = (0..5)
+            .flat_map(|_| [(false, 18500), (true, 1500)])
+            .collect();
         let a = decode_servo(&trace(&segs));
         assert_eq!(a.len(), 4);
         assert_eq!(a[0].text, "1,50 ms (90°)");
@@ -150,7 +157,9 @@ mod tests {
 
     #[test]
     fn servo_3_ms_is_error() {
-        let segs: Vec<(bool, usize)> = (0..5).flat_map(|_| [(false, 17000), (true, 3000)]).collect();
+        let segs: Vec<(bool, usize)> = (0..5)
+            .flat_map(|_| [(false, 17000), (true, 3000)])
+            .collect();
         let a = decode_servo(&trace(&segs));
         assert_eq!(a.len(), 4);
         assert!(a.iter().all(|x| x.error && x.kind == "error"));

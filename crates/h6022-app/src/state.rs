@@ -4,10 +4,10 @@ use std::sync::atomic::{AtomicU64, AtomicUsize};
 use std::sync::{Arc, Mutex};
 
 use h6022_core::{EngineHandle, TriggerMode};
-use h6022_view::analysis::{SpectrumView, WindowName};
-use h6022_view::measures::MeasureSnapshot;
 use h6022_record::Recorder;
 use h6022_server::ServerHandle;
+use h6022_view::analysis::{SpectrumView, WindowName};
+use h6022_view::measures::MeasureSnapshot;
 use h6022_view::settings::ViewSettings;
 use h6022_view::tools::ToolSettings;
 

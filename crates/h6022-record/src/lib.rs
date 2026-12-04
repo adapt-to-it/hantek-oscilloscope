@@ -61,7 +61,12 @@ pub fn recordings_dir() -> io::Result<PathBuf> {
     let home = std::env::var_os("HOME")
         .filter(|h| !h.is_empty())
         .or_else(|| std::env::var_os("USERPROFILE"))
-        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "cartella home non trovata (HOME o USERPROFILE)"))?;
+        .ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::NotFound,
+                "cartella home non trovata (HOME o USERPROFILE)",
+            )
+        })?;
     let dir = PathBuf::from(home).join("h6022-recordings");
     std::fs::create_dir_all(&dir)
         .map_err(|e| io::Error::new(e.kind(), format!("cartella {}: {e}", dir.display())))?;
@@ -134,9 +139,12 @@ impl Tally {
     pub fn check(&self, frame: &Frame) -> io::Result<(f64, u8)> {
         let (rate, channels) = shape(frame);
         if let Some(ch2) = &frame.ch2
-            && (ch2.sample_rate != rate || ch2.samples.len() != frame.ch1.samples.len()) {
-                return Err(invalid_input("canali con frequenza o numero di campioni diversi"));
-            }
+            && (ch2.sample_rate != rate || ch2.samples.len() != frame.ch1.samples.len())
+        {
+            return Err(invalid_input(
+                "canali con frequenza o numero di campioni diversi",
+            ));
+        }
         match self.layout {
             Some(layout) if layout != (rate, channels) => Err(invalid_input(format!(
                 "frame diverso dal primo: {rate} Hz e {channels} canali, attesi {} Hz e {} canali",
@@ -210,13 +218,19 @@ pub(crate) mod support {
         EngineConfig {
             acquisition: AcquisitionConfig {
                 sample_rate: SampleRate(1),
-                mode: if dual { ChannelMode::Dual } else { ChannelMode::Single },
+                mode: if dual {
+                    ChannelMode::Dual
+                } else {
+                    ChannelMode::Single
+                },
                 range: [VoltageRange::V5; 2],
                 coupling: [Coupling::Dc; 2],
             },
             trigger: TriggerConfig {
                 source: Channel::Ch1,
-                kind: TriggerKind::Edge { slope: Slope::Rising },
+                kind: TriggerKind::Edge {
+                    slope: Slope::Rising,
+                },
                 level: 1.5,
                 hysteresis: 0.0,
                 holdoff: 0.0,
@@ -259,7 +273,10 @@ mod tests {
     #[test]
     fn formato_dall_estensione_senza_distinzione_di_maiuscole() {
         assert_eq!(Format::from_path(Path::new("rec.NPY")), Some(Format::Npy));
-        assert_eq!(Format::from_path(Path::new("dir/rec.csv")), Some(Format::Csv));
+        assert_eq!(
+            Format::from_path(Path::new("dir/rec.csv")),
+            Some(Format::Csv)
+        );
         assert_eq!(Format::from_path(Path::new("rec.Wav")), Some(Format::Wav));
         assert_eq!(Format::from_path(Path::new("rec.txt")), None);
         assert_eq!(Format::from_path(Path::new("rec")), None);
@@ -282,8 +299,12 @@ mod tests {
         let dir = scratch("frequenza");
         let path = dir.join("rec.csv");
         let mut writer = create(&path, Format::Csv).unwrap();
-        writer.write_frame(&frame(0, 1000.0, 0.0, vec![1.0], None)).unwrap();
-        let err = writer.write_frame(&frame(1, 2000.0, 0.0, vec![2.0], None)).unwrap_err();
+        writer
+            .write_frame(&frame(0, 1000.0, 0.0, vec![1.0], None))
+            .unwrap();
+        let err = writer
+            .write_frame(&frame(1, 2000.0, 0.0, vec![2.0], None))
+            .unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
         let summary = writer.finish().unwrap();
         assert_eq!(summary.frames, 1);

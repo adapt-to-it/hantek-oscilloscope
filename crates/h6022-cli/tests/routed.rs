@@ -14,9 +14,19 @@ struct Server {
 
 impl Server {
     fn start() -> Self {
-        let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        let port = std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
         let child = Command::new(env!("CARGO_BIN_EXE_h6022"))
-            .args(["serve", "--sim", "--port", &port.to_string(), "--stop-on-stdin-eof"])
+            .args([
+                "serve",
+                "--sim",
+                "--port",
+                &port.to_string(),
+                "--stop-on-stdin-eof",
+            ])
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -58,7 +68,13 @@ impl Drop for Server {
 
 /// Configurazione attuale del server, come JSON testuale.
 fn get_config(server: &Server) -> String {
-    let out = server.run(&["tool", "--port", &server.port.to_string(), "--no-spawn", "get-config"]);
+    let out = server.run(&[
+        "tool",
+        "--port",
+        &server.port.to_string(),
+        "--no-spawn",
+        "get-config",
+    ]);
     assert!(out.status.success(), "{out:?}");
     String::from_utf8(out.stdout).unwrap()
 }
@@ -89,7 +105,11 @@ fn measure_passa_dal_server_e_ripristina_la_configurazione() {
         "--mode",
         "auto",
     ]);
-    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     let stdout = String::from_utf8(out.stdout).unwrap();
     assert!(stdout.contains("frequenza"), "{stdout}");
 
@@ -117,7 +137,11 @@ fn capture_scrive_csv_con_colonna_del_tempo() {
         "--out",
         out_path.to_str().unwrap(),
     ]);
-    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
 
     let text = std::fs::read_to_string(&out_path).unwrap();
     let _ = std::fs::remove_file(&out_path);
@@ -161,4 +185,78 @@ fn eeprom_con_il_server_fallisce_e_suggerisce_tool() {
     assert!(!out.status.success());
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(stderr.contains("h6022 tool"), "{stderr}");
+}
+
+/// Con l'app a un canale e i comandi a uno o due canali funzionano
+/// e la portata di CH2 cambiata dal comando torna quella dell'app.
+#[test]
+fn ripristino_con_app_a_un_canale() {
+    let server = Server::start();
+    let port = server.port.to_string();
+    let tool = |args: &[&str]| {
+        let mut all = vec!["tool", "--port", port.as_str(), "--no-spawn"];
+        all.extend_from_slice(args);
+        let out = server.run(&all);
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    };
+    tool(&["set-config", "--range2-v", "5"]);
+    tool(&["set-config", "--channels", "1"]);
+    let before = get_config(&server);
+
+    let measure = [
+        "measure", "--rate", "1M", "--range1", "5", "--range2", "1", "--frames", "1",
+    ];
+    for channels in ["1", "2"] {
+        let mut args = measure.to_vec();
+        args.extend_from_slice(&[
+            "--channels",
+            channels,
+            "--trigger-source",
+            "1",
+            "--mode",
+            "auto",
+        ]);
+        let out = server.run(&args);
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert_eq!(
+            get_config(&server),
+            before,
+            "dopo measure a {channels} canali"
+        );
+    }
+
+    // Trigger dell'app su CH2: capture a un canale lo sposta su CH1 e poi lo ripristina.
+    tool(&["set-config", "--channels", "2", "--trigger-source", "2"]);
+    let before = get_config(&server);
+    let csv = temp_csv("trigger-ch2");
+    let out = server.run(&[
+        "capture",
+        "--rate",
+        "1M",
+        "--channels",
+        "1",
+        "--range1",
+        "5",
+        "--range2",
+        "5",
+        "--samples",
+        "1000",
+        "--out",
+        csv.to_str().unwrap(),
+    ]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let _ = std::fs::remove_file(&csv);
+    assert_eq!(get_config(&server), before);
 }

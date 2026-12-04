@@ -21,7 +21,9 @@ fn config() -> EngineConfig {
         },
         trigger: TriggerConfig {
             source: Channel::Ch1,
-            kind: TriggerKind::Edge { slope: Slope::Rising },
+            kind: TriggerKind::Edge {
+                slope: Slope::Rising,
+            },
             level: 1.5,
             hysteresis: 0.1,
             holdoff: 0.0,
@@ -35,8 +37,14 @@ fn config() -> EngineConfig {
 
 fn get_health(addr: SocketAddr) -> String {
     let mut stream = TcpStream::connect(addr).expect("connessione a /health");
-    stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
-    write!(stream, "GET /health HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n\r\n").unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+    write!(
+        stream,
+        "GET /health HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n\r\n"
+    )
+    .unwrap();
     let mut response = String::new();
     stream.read_to_string(&mut response).unwrap();
     response
@@ -61,7 +69,10 @@ fn health_mcp_e_shutdown() {
 
         let tools = client.list_all_tools().await.expect("list_tools");
         let tools_json = serde_json::to_string(&tools).unwrap();
-        assert!(tools_json.contains("\"device_status\""), "tool: {tools_json}");
+        assert!(
+            tools_json.contains("\"device_status\""),
+            "tool: {tools_json}"
+        );
         assert!(tools_json.contains("\"capture\""), "tool: {tools_json}");
 
         let status = client
@@ -105,24 +116,37 @@ mod proxy {
         let runtime = tokio::runtime::Runtime::new().unwrap();
         runtime.block_on(async {
             let client = connect(addr).await;
-            let tools = client.list_all_tools().await.expect("list_tools senza server");
+            let tools = client
+                .list_all_tools()
+                .await
+                .expect("list_tools senza server");
             assert!(tools.iter().any(|t| t.name == "device_status"));
 
-            let down = client.call_tool(CallToolRequestParams::new("device_status")).await.unwrap();
+            let down = client
+                .call_tool(CallToolRequestParams::new("device_status"))
+                .await
+                .unwrap();
             assert_eq!(down.is_error, Some(true));
             let text = serde_json::to_string(&down).unwrap();
             assert!(text.contains("avviare l'app"), "risposta: {text}");
 
-            let engine = Engine::start(Box::new(SimulatedSource::bench_default()), config()).unwrap();
+            let engine =
+                Engine::start(Box::new(SimulatedSource::bench_default()), config()).unwrap();
             let server = spawn(engine.clone(), "simulator", ServerConfig { addr }).unwrap();
-            let up = client.call_tool(CallToolRequestParams::new("device_status")).await.unwrap();
+            let up = client
+                .call_tool(CallToolRequestParams::new("device_status"))
+                .await
+                .unwrap();
             assert_ne!(up.is_error, Some(true));
             assert!(serde_json::to_string(&up).unwrap().contains("simulator"));
 
             // Server fermato e riavviato: il proxy si ricollega.
             server.shutdown();
             let server = spawn(engine.clone(), "simulator", ServerConfig { addr }).unwrap();
-            let again = client.call_tool(CallToolRequestParams::new("device_status")).await.unwrap();
+            let again = client
+                .call_tool(CallToolRequestParams::new("device_status"))
+                .await
+                .unwrap();
             assert_ne!(again.is_error, Some(true), "{again:?}");
 
             client.cancel().await.ok();

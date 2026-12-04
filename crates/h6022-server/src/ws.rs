@@ -149,7 +149,9 @@ mod tests {
             },
             trigger: TriggerConfig {
                 source: Channel::Ch1,
-                kind: TriggerKind::Edge { slope: Slope::Rising },
+                kind: TriggerKind::Edge {
+                    slope: Slope::Rising,
+                },
                 level: 1.5,
                 hysteresis: 0.0,
                 holdoff: 0.0,
@@ -162,7 +164,11 @@ mod tests {
     }
 
     fn wave(samples: Vec<f32>) -> Waveform {
-        Waveform { samples, sample_rate: 1e6, t0: -0.000_25 }
+        Waveform {
+            samples,
+            sample_rate: 1e6,
+            t0: -0.000_25,
+        }
     }
 
     fn frame(ch2: Option<Vec<f32>>) -> Frame {

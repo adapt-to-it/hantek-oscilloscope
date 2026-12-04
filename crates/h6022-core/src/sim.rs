@@ -4,9 +4,9 @@ use std::f64::consts::TAU;
 use std::thread;
 use std::time::Duration;
 
-use h6022_usb::{AcquisitionConfig, Calibration, Channel, ChannelMode};
 #[cfg(test)]
 use h6022_usb::VoltageRange;
+use h6022_usb::{AcquisitionConfig, Calibration, Channel, ChannelMode};
 
 use crate::source::{SampleSource, VoltBlock};
 use crate::types::{CoreError, CoreResult};
@@ -88,7 +88,8 @@ impl SimulatedSource {
             let t = (self.sample + i as u64) as f64 / hz;
             let noise = f64::from(spec.noise) * self.gaussian();
             let v = f64::from(spec.offset)
-                + f64::from(spec.amplitude) * shape_value(spec.shape, spec.frequency, spec.phase_deg, t)
+                + f64::from(spec.amplitude)
+                    * shape_value(spec.shape, spec.frequency, spec.phase_deg, t)
                 + noise;
             // Come l'ADC reale: conteggi a 8 bit con zero a 128, poi di nuovo in volt.
             let raw = (v * code * 128.0 / 5.12 + 128.0).round().clamp(0.0, 255.0) as u8;
@@ -238,7 +239,10 @@ mod tests {
     fn read_before_configure_is_invalid_config() {
         let mut src = SimulatedSource::bench_default();
         let mut out = VoltBlock::default();
-        assert!(matches!(src.read(&mut out), Err(CoreError::InvalidConfig(_))));
+        assert!(matches!(
+            src.read(&mut out),
+            Err(CoreError::InvalidConfig(_))
+        ));
     }
 
     #[test]

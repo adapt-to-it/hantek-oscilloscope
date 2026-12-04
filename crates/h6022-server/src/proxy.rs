@@ -91,12 +91,18 @@ pub struct Proxy {
 
 impl Proxy {
     pub fn new(config: ProxyConfig) -> Proxy {
-        Proxy { config: Arc::new(config), upstream: Arc::default() }
+        Proxy {
+            config: Arc::new(config),
+            upstream: Arc::default(),
+        }
     }
 
     async fn port_open(&self) -> bool {
         let connect = tokio::net::TcpStream::connect(self.config.addr);
-        matches!(tokio::time::timeout(Duration::from_millis(300), connect).await, Ok(Ok(_)))
+        matches!(
+            tokio::time::timeout(Duration::from_millis(300), connect).await,
+            Ok(Ok(_))
+        )
     }
 
     /// Garantisce un server in ascolto e un client collegato.
@@ -131,7 +137,9 @@ impl Proxy {
                     ));
                 }
                 if start.elapsed() > START_TIMEOUT {
-                    return Err(format!("Il server non risponde su {addr} dopo {START_TIMEOUT:?}."));
+                    return Err(format!(
+                        "Il server non risponde su {addr} dopo {START_TIMEOUT:?}."
+                    ));
                 }
                 tokio::time::sleep(Duration::from_millis(100)).await;
             }
@@ -163,7 +171,10 @@ impl Proxy {
             let (peer, generation) = {
                 let mut up = self.upstream.lock().await;
                 self.ensure(&mut up).await?;
-                (up.client.as_ref().expect("client collegato").peer().clone(), up.generation)
+                (
+                    up.client.as_ref().expect("client collegato").peer().clone(),
+                    up.generation,
+                )
             };
             match peer.call_tool_once(request.clone()).await {
                 Ok(result) => return Ok(result),
@@ -194,13 +205,21 @@ impl Proxy {
             return Err(format!("{name}: risposta non supportata dal client"));
         };
         let text = || {
-            let parts: Vec<&str> = result.content.iter().filter_map(|c| c.as_text()).map(|t| t.text.as_str()).collect();
+            let parts: Vec<&str> = result
+                .content
+                .iter()
+                .filter_map(|c| c.as_text())
+                .map(|t| t.text.as_str())
+                .collect();
             parts.join("\n")
         };
         if result.is_error == Some(true) {
             return Err(text());
         }
-        Ok(result.structured_content.clone().unwrap_or_else(|| serde_json::Value::String(text())))
+        Ok(result
+            .structured_content
+            .clone()
+            .unwrap_or_else(|| serde_json::Value::String(text())))
     }
 
     /// Vero se il server collegato è stato avviato dal proxy e si ferma con lui.
@@ -231,7 +250,10 @@ impl ServerHandler for Proxy {
         _request: Option<PaginatedRequestParams>,
         _context: RequestContext<RoleServer>,
     ) -> Result<ListToolsResult, ErrorData> {
-        Ok(ListToolsResult { tools: H6022Mcp::tool_definitions(), ..Default::default() })
+        Ok(ListToolsResult {
+            tools: H6022Mcp::tool_definitions(),
+            ..Default::default()
+        })
     }
 
     async fn call_tool(

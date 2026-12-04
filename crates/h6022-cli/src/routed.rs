@@ -2,6 +2,7 @@
 //! passano dal server MCP. La configurazione del server viene salvata prima del comando e
 //! ripristinata dopo, anche in caso di errore, così l'interfaccia resta com'era.
 
+use std::fmt::Write as _;
 use std::fs::File;
 use std::io::{BufRead, BufReader, BufWriter, Write};
 use std::net::{SocketAddr, TcpStream};
@@ -9,11 +10,11 @@ use std::path::Path;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use anyhow::{anyhow, bail, Context, Result};
+use anyhow::{Context, Result, anyhow, bail};
 use h6022_core::TriggerMode;
 use h6022_server::proxy::{Proxy, ProxyConfig};
 use h6022_usb::{Channel, ChannelMode, SampleRate, VoltageRange};
-use serde_json::{json, Map, Value};
+use serde_json::{Map, Value, json};
 
 use crate::MeasureArgs;
 
@@ -41,7 +42,10 @@ pub fn info(port: u16) -> Result<()> {
             println!("Collegato all'app (o h6022 serve) su 127.0.0.1:{port}");
             println!("sorgente   {}", text(&saved.status["source"]));
             println!("stato      {}", text(&saved.status["state"]));
-            println!("frequenza  {}", fmt_value(config["sample_rate_hz"].as_f64(), 0, "Hz"));
+            println!(
+                "frequenza  {}",
+                fmt_value(config["sample_rate_hz"].as_f64(), 0, "Hz")
+            );
             let channels = config["channels"].as_u64().unwrap_or(1);
             println!("canali     {channels}");
             for i in 0..channels as usize {
@@ -89,10 +93,13 @@ pub fn capture(
                 "range2_v": ranges[1].half_span_volts(),
                 "record_length": samples,
                 "mode": "auto",
+                // Con un solo canale un trigger su CH2 rimasto dall'app sarebbe rifiutato.
+                "trigger_source": 1,
             }));
-            client.call("set_config", config)?;
+            client.call("set_config", without_inactive_ch2(config))?;
             client.call("run", Map::new())?;
-            let record = obj(json!({"path": tmp.to_string_lossy(), "format": "csv", "max_frames": 1}));
+            let record =
+                obj(json!({"path": tmp.to_string_lossy(), "format": "csv", "max_frames": 1}));
             client.call("start_recording", record)?;
             wait_recording(client)?;
             client.call("stop_recording", Map::new())?;
@@ -115,12 +122,18 @@ pub fn measure(port: u16, args: &MeasureArgs) -> Result<()> {
     if args.frames == 0 {
         bail!("--frames deve essere maggiore di zero");
     }
-    session(port, |client| with_restore(client, |client, _| measure_frames(client, args)))
+    let text = session(port, |client| {
+        with_restore(client, |client, _| measure_frames(client, args))
+    })?;
+    print!("{text}");
+    Ok(())
 }
 
 /// Errore per i comandi che richiedono l'USB in esclusiva (`bench`, `eeprom`).
 pub fn busy(command: &str) -> anyhow::Error {
-    anyhow!("`{command}` richiede l'USB in esclusiva, ma l'app o `h6022 serve` lo stanno usando: chiudili, oppure usa `h6022 tool`")
+    anyhow!(
+        "`{command}` richiede l'USB in esclusiva, ma l'app o `h6022 serve` lo stanno usando: chiudili, oppure usa `h6022 tool`"
+    )
 }
 
 /// Connessione al server MCP: il proxy non avvia nulla, il server è già in ascolto.
@@ -141,7 +154,9 @@ impl Client {
             addr: SocketAddr::from(([127, 0, 0, 1], port)),
             spawn: None,
         };
-        let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()?;
         Ok(Self {
             runtime,
             proxy: Proxy::new(config),
@@ -165,6 +180,17 @@ impl Client {
     }
 
     fn restore(&self, saved: &Saved) -> Result<()> {
+        // Con un solo canale il server rifiuta i campi di CH2: li ripristina prima con
+        // due canali attivi, poi la configurazione completa torna a un canale.
+        if saved.config["channels"].as_u64() == Some(1) {
+            let ch2 = obj(json!({
+                "channels": 2,
+                "range2_v": saved.config["range_v"][1],
+                "coupling2": saved.config["coupling"][1],
+                "probe2": saved.config["probe"][1],
+            }));
+            self.call("set_config", ch2)?;
+        }
         self.call("set_config", patch_from(&saved.config))?;
         if saved.status["state"].as_str() == Some("stopped") {
             self.call("stop", Map::new())?;
@@ -192,6 +218,16 @@ fn with_restore<T>(client: &Client, body: impl FnOnce(&Client, &Saved) -> Result
     Ok(value)
 }
 
+/// Toglie i campi di CH2 da una configurazione a un solo canale: il server li rifiuta.
+fn without_inactive_ch2(mut config: Map<String, Value>) -> Map<String, Value> {
+    if config.get("channels").and_then(Value::as_u64) == Some(1) {
+        for key in ["range2_v", "coupling2", "probe2"] {
+            config.remove(key);
+        }
+    }
+    config
+}
+
 /// Configurazione per `set_config` che riporta il server allo stato salvato.
 fn patch_from(config: &Value) -> Map<String, Value> {
     let mut patch = Map::new();
@@ -213,7 +249,13 @@ fn patch_from(config: &Value) -> Map<String, Value> {
             patch.insert(key.to_string(), value.clone());
         }
     }
-    for i in 0..2 {
+    // Con un solo canale il server rifiuta ogni campo di CH2.
+    let active = if config["channels"].as_u64() == Some(1) {
+        1
+    } else {
+        2
+    };
+    for i in 0..active {
         let n = i + 1;
         patch.insert(format!("range{n}_v"), config["range_v"][i].clone());
         patch.insert(format!("coupling{n}"), config["coupling"][i].clone());
@@ -223,7 +265,9 @@ fn patch_from(config: &Value) -> Map<String, Value> {
 }
 
 /// Configura il server come la misura diretta, la esegue e stampa le misure medie.
-fn measure_frames(client: &Client, args: &MeasureArgs) -> Result<()> {
+fn measure_frames(client: &Client, args: &MeasureArgs) -> Result<String> {
+    // Il testo si stampa dopo il ripristino: un pipe chiuso non deve saltarlo.
+    let mut out = String::new();
     let dual = args.channels == ChannelMode::Dual;
     let channels = if dual { 2 } else { 1 };
     let config = obj(json!({
@@ -247,7 +291,7 @@ fn measure_frames(client: &Client, args: &MeasureArgs) -> Result<()> {
         "trigger_hysteresis_v": TRIGGER_HYSTERESIS,
         "trigger_holdoff_s": 0.0,
     }));
-    client.call("set_config", config)?;
+    client.call("set_config", without_inactive_ch2(config))?;
     client.call("run", Map::new())?;
 
     let frames = u32::try_from(args.frames).context("--frames troppo grande")?;
@@ -265,36 +309,73 @@ fn measure_frames(client: &Client, args: &MeasureArgs) -> Result<()> {
     };
 
     let done = view["frames"].as_u64().unwrap_or(0);
-    println!("Frame mediati: {done} (attraverso l'app)");
+    writeln!(out, "Frame mediati: {done} (attraverso l'app)")?;
     for ch in view["channels"].as_array().into_iter().flatten() {
         let index = ch["channel"].as_u64().unwrap_or(1);
-        println!("CH{index} (media su {done} frame)");
-        println!("  vpp        {}", fmt_value(ch["vpp"].as_f64(), 3, "V"));
-        println!("  vtop       {}", fmt_value(ch["vtop"].as_f64(), 3, "V"));
-        println!("  vbase      {}", fmt_value(ch["vbase"].as_f64(), 3, "V"));
-        println!("  vrms       {}", fmt_value(ch["vrms"].as_f64(), 3, "V"));
-        println!("  frequenza  {}", fmt_value(ch["frequency_hz"].as_f64(), 2, "Hz"));
-        println!("  duty       {}", fmt_value(ch["duty_pct"].as_f64(), 1, "%"));
-        println!("  salita     {}", fmt_value(ch["rise_s"].as_f64().map(|t| t * 1e6), 3, "µs"));
-        println!("  discesa    {}", fmt_value(ch["fall_s"].as_f64().map(|t| t * 1e6), 3, "µs"));
+        writeln!(out, "CH{index} (media su {done} frame)")?;
+        writeln!(
+            out,
+            "  vpp        {}",
+            fmt_value(ch["vpp"].as_f64(), 3, "V")
+        )?;
+        writeln!(
+            out,
+            "  vtop       {}",
+            fmt_value(ch["vtop"].as_f64(), 3, "V")
+        )?;
+        writeln!(
+            out,
+            "  vbase      {}",
+            fmt_value(ch["vbase"].as_f64(), 3, "V")
+        )?;
+        writeln!(
+            out,
+            "  vrms       {}",
+            fmt_value(ch["vrms"].as_f64(), 3, "V")
+        )?;
+        writeln!(
+            out,
+            "  frequenza  {}",
+            fmt_value(ch["frequency_hz"].as_f64(), 2, "Hz")
+        )?;
+        writeln!(
+            out,
+            "  duty       {}",
+            fmt_value(ch["duty_pct"].as_f64(), 1, "%")
+        )?;
+        writeln!(
+            out,
+            "  salita     {}",
+            fmt_value(ch["rise_s"].as_f64().map(|t| t * 1e6), 3, "µs")
+        )?;
+        writeln!(
+            out,
+            "  discesa    {}",
+            fmt_value(ch["fall_s"].as_f64().map(|t| t * 1e6), 3, "µs")
+        )?;
 
         let spectrum_args = obj(json!({"channel": index, "window": "flat_top", "peaks": 5}));
         let spectrum = client.call("spectrum", spectrum_args)?;
-        println!("  picchi spettro FlatTop:");
+        writeln!(out, "  picchi spettro FlatTop:")?;
         let peaks = spectrum["peaks"].as_array().cloned().unwrap_or_default();
         if peaks.is_empty() {
-            println!("    —");
+            writeln!(out, "    —")?;
         }
         for p in &peaks {
-            println!(
+            writeln!(
+                out,
                 "    {:>12.1} Hz  {:.4} V",
                 p["frequency_hz"].as_f64().unwrap_or(0.0),
                 p["vrms"].as_f64().unwrap_or(0.0),
-            );
+            )?;
         }
-        println!("  THD        {}", fmt_value(spectrum["thd_pct"].as_f64(), 3, "%"));
+        writeln!(
+            out,
+            "  THD        {}",
+            fmt_value(spectrum["thd_pct"].as_f64(), 3, "%")
+        )?;
     }
-    Ok(())
+    Ok(out)
 }
 
 /// Attende la fine della registrazione: con `max_frames` si ferma da sola.
@@ -305,11 +386,18 @@ fn wait_recording(client: &Client) -> Result<()> {
         if let Some(error) = status.pointer("/recording/error").and_then(Value::as_str) {
             bail!("registrazione fallita: {error}");
         }
-        if status.pointer("/recording/running").and_then(Value::as_bool) != Some(true) {
+        if status
+            .pointer("/recording/running")
+            .and_then(Value::as_bool)
+            != Some(true)
+        {
             return Ok(());
         }
         if started.elapsed() > CAPTURE_TIMEOUT {
-            bail!("la registrazione non si è conclusa entro {} s", CAPTURE_TIMEOUT.as_secs());
+            bail!(
+                "la registrazione non si è conclusa entro {} s",
+                CAPTURE_TIMEOUT.as_secs()
+            );
         }
         thread::sleep(CAPTURE_POLL);
     }

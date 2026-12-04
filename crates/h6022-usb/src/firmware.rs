@@ -1,9 +1,9 @@
 //! Caricamento del firmware nella RAM del FX2LP.
 
-use crate::ihex::{self, HexRecord};
 use crate::Result;
+use crate::ihex::{self, HexRecord};
 use crate::transport::Transport;
-use crate::types::{req, CPUCS_ADDR};
+use crate::types::{CPUCS_ADDR, req};
 
 /// Firmware DSO6022BE compilato da `firmware/dso6022be`.
 pub const DSO6022BE_HEX: &str = include_str!("../../../firmware/dso6022be/dso6022be-firmware.hex");
@@ -34,7 +34,9 @@ fn merge_records(records: &[HexRecord]) -> Vec<HexRecord> {
         }
         if let Some(last) = merged.last_mut() {
             let end = u32::from(last.address) + last.data.len() as u32;
-            if u32::from(record.address) == end && last.data.len() + record.data.len() <= MAX_TRANSFER {
+            if u32::from(record.address) == end
+                && last.data.len() + record.data.len() <= MAX_TRANSFER
+            {
                 last.data.extend_from_slice(&record.data);
                 continue;
             }
@@ -73,16 +75,27 @@ mod tests {
         type Bulk = NoBulk;
 
         fn control_out(&self, request: u8, value: u16, index: u16, data: &[u8]) -> Result<()> {
-            self.calls.borrow_mut().push((request, value, index, data.to_vec()));
+            self.calls
+                .borrow_mut()
+                .push((request, value, index, data.to_vec()));
             Ok(())
         }
 
         fn control_in(&self, _request: u8, _value: u16, _index: u16, _len: u16) -> Result<Vec<u8>> {
-            Err(Error::Protocol("control_in non previsto nel test".to_string()))
+            Err(Error::Protocol(
+                "control_in non previsto nel test".to_string(),
+            ))
         }
 
-        fn open_bulk(&self, _endpoint: u8, _transfer_size: usize, _queue_depth: usize) -> Result<NoBulk> {
-            Err(Error::Protocol("open_bulk non previsto nel test".to_string()))
+        fn open_bulk(
+            &self,
+            _endpoint: u8,
+            _transfer_size: usize,
+            _queue_depth: usize,
+        ) -> Result<NoBulk> {
+            Err(Error::Protocol(
+                "open_bulk non previsto nel test".to_string(),
+            ))
         }
     }
 
@@ -109,7 +122,10 @@ mod tests {
         let rec = Recorder::default();
         upload(&rec, DSO6022BE_HEX).unwrap();
         let calls = rec.calls.borrow();
-        assert_eq!(calls.first(), Some(&(req::FIRMWARE, CPUCS_ADDR, 0, vec![1])));
+        assert_eq!(
+            calls.first(),
+            Some(&(req::FIRMWARE, CPUCS_ADDR, 0, vec![1]))
+        );
         assert_eq!(calls.last(), Some(&(req::FIRMWARE, CPUCS_ADDR, 0, vec![0])));
     }
 

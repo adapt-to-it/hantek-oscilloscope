@@ -17,31 +17,48 @@ use rmcp::handler::server::wrapper::Parameters;
 use rmcp::{ErrorData, Json, tool, tool_router};
 
 use crate::api_decode::{
-    AnnotationView, ChannelParams, ClassificationView, DecodeParams, DecodeView, ExportFormatName, ExportParams,
-    ExportView, MatchView, MatchesView, ParityName, PatternParams, SegmentView, SegmentsParams, SegmentsView,
+    AnnotationView, ChannelParams, ClassificationView, DecodeParams, DecodeView, ExportFormatName,
+    ExportParams, ExportView, MatchView, MatchesView, ParityName, PatternParams, SegmentView,
+    SegmentsParams, SegmentsView,
 };
 use crate::tools::{H6022Mcp, channel, internal, invalid, offload, wave_of};
 
 #[tool_router(router = decode_router, vis = "pub(crate)")]
 impl H6022Mcp {
-    #[tool(description = "Decodifica un protocollo sull'ultimo frame e restituisce le annotazioni con il riepilogo.")]
-    pub async fn decode(&self, params: Parameters<DecodeParams>) -> Result<Json<DecodeView>, ErrorData> {
+    #[tool(
+        description = "Decodifica un protocollo sull'ultimo frame e restituisce le annotazioni con il riepilogo."
+    )]
+    pub async fn decode(
+        &self,
+        params: Parameters<DecodeParams>,
+    ) -> Result<Json<DecodeView>, ErrorData> {
         let frame = self.latest()?;
-        offload(move || decode_view(&frame, params.0)).await.map(Json)
+        offload(move || decode_view(&frame, params.0))
+            .await
+            .map(Json)
     }
 
-    #[tool(description = "Classifica il segnale di un canale sull'ultimo frame e suggerisce i decoder adatti.")]
+    #[tool(
+        description = "Classifica il segnale di un canale sull'ultimo frame e suggerisce i decoder adatti."
+    )]
     pub async fn classify_signal(
         &self,
         params: Parameters<ChannelParams>,
     ) -> Result<Json<ClassificationView>, ErrorData> {
         let ch = channel(params.0.channel)?;
         let frame = self.latest()?;
-        offload(move || Ok(classification_view(wave_of(&frame, ch)?))).await.map(Json)
+        offload(move || Ok(classification_view(wave_of(&frame, ch)?)))
+            .await
+            .map(Json)
     }
 
-    #[tool(description = "Trova i pacchetti di un canale sull'ultimo frame, separati da pause di linea costante.")]
-    pub async fn find_packets(&self, params: Parameters<SegmentsParams>) -> Result<Json<SegmentsView>, ErrorData> {
+    #[tool(
+        description = "Trova i pacchetti di un canale sull'ultimo frame, separati da pause di linea costante."
+    )]
+    pub async fn find_packets(
+        &self,
+        params: Parameters<SegmentsParams>,
+    ) -> Result<Json<SegmentsView>, ErrorData> {
         let p = params.0;
         let ch = channel(p.channel)?;
         if p.min_gap_s.is_some_and(|g| !(g.is_finite() && g > 0.0)) {
@@ -53,7 +70,11 @@ impl H6022Mcp {
             let trace = digitize(wave, None);
             let segments = segment(&trace, p.min_gap_s)
                 .into_iter()
-                .map(|s| SegmentView { start_s: s.start_s, end_s: s.end_s, transitions: s.transitions })
+                .map(|s| SegmentView {
+                    start_s: s.start_s,
+                    end_s: s.end_s,
+                    transitions: s.transitions,
+                })
                 .collect();
             Ok(SegmentsView { segments })
         })
@@ -61,8 +82,13 @@ impl H6022Mcp {
         .map(Json)
     }
 
-    #[tool(description = "Cerca un tratto del canale sull'ultimo frame e restituisce le posizioni dove ricorre.")]
-    pub async fn find_pattern(&self, params: Parameters<PatternParams>) -> Result<Json<MatchesView>, ErrorData> {
+    #[tool(
+        description = "Cerca un tratto del canale sull'ultimo frame e restituisce le posizioni dove ricorre."
+    )]
+    pub async fn find_pattern(
+        &self,
+        params: Parameters<PatternParams>,
+    ) -> Result<Json<MatchesView>, ErrorData> {
         let p = params.0;
         let ch = channel(p.channel)?;
         let min_score = p.min_score.unwrap_or(0.8);
@@ -79,7 +105,10 @@ impl H6022Mcp {
             let template = template_of(wave, p.start_s, p.end_s)?;
             let matches = find(wave, &template, min_score, max_matches)
                 .into_iter()
-                .map(|m| MatchView { time_s: m.time_s, score: m.score })
+                .map(|m| MatchView {
+                    time_s: m.time_s,
+                    score: m.score,
+                })
                 .collect();
             Ok(MatchesView { matches })
         })
@@ -87,10 +116,17 @@ impl H6022Mcp {
         .map(Json)
     }
 
-    #[tool(description = "Esporta i canali attivi digitalizzati in un file vcd o sigrok sr; nel vcd entrano anche le annotazioni.")]
-    pub async fn export_logic(&self, params: Parameters<ExportParams>) -> Result<Json<ExportView>, ErrorData> {
+    #[tool(
+        description = "Esporta i canali attivi digitalizzati in un file vcd o sigrok sr; nel vcd entrano anche le annotazioni."
+    )]
+    pub async fn export_logic(
+        &self,
+        params: Parameters<ExportParams>,
+    ) -> Result<Json<ExportView>, ErrorData> {
         let frame = self.latest()?;
-        offload(move || export_view(&frame, params.0)).await.map(Json)
+        offload(move || export_view(&frame, params.0))
+            .await
+            .map(Json)
     }
 }
 
@@ -103,7 +139,11 @@ pub fn classification_view(wave: &Waveform) -> ClassificationView {
         confidence: c.confidence,
         summary: c.summary,
         baud_estimate: c.baud_estimate,
-        suggested_decoders: c.suggested_decoders.into_iter().map(str::to_string).collect(),
+        suggested_decoders: c
+            .suggested_decoders
+            .into_iter()
+            .map(str::to_string)
+            .collect(),
     }
 }
 
@@ -122,7 +162,10 @@ pub fn export_view(frame: &Frame, p: ExportParams) -> Result<ExportView, ErrorDa
             traces.push(("CH2", t));
         }
         let bytes = write_export(&path, p.format, &traces, &annotations)?;
-        Ok(ExportView { path: path.to_string_lossy().into_owned(), bytes })
+        Ok(ExportView {
+            path: path.to_string_lossy().into_owned(),
+            bytes,
+        })
     }
 }
 
@@ -180,12 +223,20 @@ fn protocol_of(p: &DecodeParams) -> Result<Protocol, ErrorData> {
         }
         "i2c" => Protocol::I2c,
         "can" => {
-            let bitrate = p.bitrate.ok_or_else(|| invalid("bitrate obbligatorio per can"))?;
-            Protocol::Can(CanConfig { bitrate: positive(bitrate, "bitrate")?, inverted: p.inverted.unwrap_or(false) })
+            let bitrate = p
+                .bitrate
+                .ok_or_else(|| invalid("bitrate obbligatorio per can"))?;
+            Protocol::Can(CanConfig {
+                bitrate: positive(bitrate, "bitrate")?,
+                inverted: p.inverted.unwrap_or(false),
+            })
         }
         "onewire" => Protocol::OneWire,
         "manchester" => Protocol::Manchester {
-            bit_period_s: p.bit_period_s.map(|t| positive(t, "bit_period_s")).transpose()?,
+            bit_period_s: p
+                .bit_period_s
+                .map(|t| positive(t, "bit_period_s"))
+                .transpose()?,
             ieee: p.ieee.unwrap_or(true),
         },
         "pwm" => Protocol::Pwm,
@@ -204,7 +255,13 @@ pub fn decode_view(frame: &Frame, p: DecodeParams) -> Result<DecodeView, ErrorDa
     let summary = protocol_summary(&all);
     let truncated = all.len() > limit;
     let annotations = all.iter().take(limit).map(annotation_view).collect();
-    Ok(DecodeView { protocol: p.protocol, channel: p.channel, annotations, truncated, summary })
+    Ok(DecodeView {
+        protocol: p.protocol,
+        channel: p.channel,
+        annotations,
+        truncated,
+        summary,
+    })
 }
 
 fn decode_frame(frame: &Frame, p: &DecodeParams) -> Result<Vec<Annotation>, ErrorData> {
@@ -212,7 +269,11 @@ fn decode_frame(frame: &Frame, p: &DecodeParams) -> Result<Vec<Annotation>, Erro
     let ch = channel(p.channel)?;
     let threshold = threshold_of(p.threshold_v)?;
     let primary = wave_of(frame, ch)?;
-    let secondary = if p.channel == 1 { frame.ch2.as_ref() } else { Some(&frame.ch1) };
+    let secondary = if p.channel == 1 {
+        frame.ch2.as_ref()
+    } else {
+        Some(&frame.ch1)
+    };
     run_decode(&protocol, primary, secondary, threshold).map_err(invalid)
 }
 
@@ -247,7 +308,9 @@ fn template_of(wave: &Waveform, start_s: f64, end_s: f64) -> Result<Waveform, Er
     let last_s = wave.t0 + n.saturating_sub(1) as f64 / wave.sample_rate;
     let inside = start_s.is_finite() && end_s.is_finite() && start_s >= wave.t0 && end_s <= last_s;
     if !inside || start_s >= end_s {
-        return Err(invalid("tratto non valido: start_s deve precedere end_s e stare nel frame"));
+        return Err(invalid(
+            "tratto non valido: start_s deve precedere end_s e stare nel frame",
+        ));
     }
     let i0 = ((start_s - wave.t0) * wave.sample_rate).round() as usize;
     let i1 = (((end_s - wave.t0) * wave.sample_rate).round() as usize + 1).min(n);
@@ -272,7 +335,11 @@ fn export_target(raw: &str, format: ExportFormatName) -> Result<PathBuf, ErrorDa
     match path.extension().and_then(|e| e.to_str()) {
         None => path.set_extension(ext),
         Some(e) if e.eq_ignore_ascii_case(ext) => true,
-        Some(_) => return Err(invalid("l'estensione del percorso non corrisponde al formato")),
+        Some(_) => {
+            return Err(invalid(
+                "l'estensione del percorso non corrisponde al formato",
+            ));
+        }
     };
     if !path.is_absolute() {
         let dir = h6022_record::recordings_dir().map_err(|e| internal(e.to_string()))?;
@@ -288,10 +355,14 @@ fn write_export(
     traces: &[(&str, &LogicTrace)],
     annotations: &[Annotation],
 ) -> Result<u64, ErrorData> {
-    let file = OpenOptions::new().write(true).create_new(true).open(path).map_err(|e| match e.kind() {
-        ErrorKind::AlreadyExists => invalid(format!("file esistente: {}", path.display())),
-        _ => internal(format!("{}: {e}", path.display())),
-    })?;
+    let file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)
+        .map_err(|e| match e.kind() {
+            ErrorKind::AlreadyExists => invalid(format!("file esistente: {}", path.display())),
+            _ => internal(format!("{}: {e}", path.display())),
+        })?;
     let mut out = BufWriter::new(file);
     let result = match format {
         ExportFormatName::Vcd => write_vcd(&mut out, traces, annotations),
@@ -305,7 +376,9 @@ fn write_export(
             _ => internal(e.to_string()),
         });
     }
-    std::fs::metadata(path).map(|m| m.len()).map_err(|e| internal(e.to_string()))
+    std::fs::metadata(path)
+        .map(|m| m.len())
+        .map_err(|e| internal(e.to_string()))
 }
 
 #[cfg(test)]
@@ -332,7 +405,9 @@ mod tests {
             },
             trigger: TriggerConfig {
                 source: Channel::Ch1,
-                kind: TriggerKind::Edge { slope: Slope::Rising },
+                kind: TriggerKind::Edge {
+                    slope: Slope::Rising,
+                },
                 level: 1.5,
                 hysteresis: 0.1,
                 holdoff: 0.0,
@@ -355,7 +430,8 @@ mod tests {
             recorder: Arc::new(Mutex::new(None)),
         };
         let rx = state.engine.subscribe();
-        rx.recv_timeout(Duration::from_secs(5)).expect("nessun frame dal motore simulato");
+        rx.recv_timeout(Duration::from_secs(5))
+            .expect("nessun frame dal motore simulato");
         state.engine.pause();
         H6022Mcp::new(state)
     }
@@ -371,26 +447,38 @@ mod tests {
     #[test]
     fn decode_pwm_canale_1_senza_errori_e_duty_50() {
         let mcp = mcp_with_frame();
-        let params = DecodeParams { protocol: "pwm".into(), channel: 1, ..Default::default() };
+        let params = DecodeParams {
+            protocol: "pwm".into(),
+            channel: 1,
+            ..Default::default()
+        };
         let view = block_on(mcp.decode(Parameters(params))).unwrap().0;
         assert!(view.annotations.iter().all(|a| !a.error));
         let duties: Vec<u64> = view.annotations.iter().filter_map(|a| a.value).collect();
         assert!(!duties.is_empty(), "nessun ciclo PWM");
         let mean = duties.iter().sum::<u64>() as f64 / duties.len() as f64;
-        assert!((450.0..=550.0).contains(&mean), "duty medio {mean} permille");
+        assert!(
+            (450.0..=550.0).contains(&mean),
+            "duty medio {mean} permille"
+        );
     }
 
     #[test]
     fn classify_canale_1_e_clock() {
         let mcp = mcp_with_frame();
-        let view = block_on(mcp.classify_signal(Parameters(ChannelParams { channel: 1 }))).unwrap().0;
+        let view = block_on(mcp.classify_signal(Parameters(ChannelParams { channel: 1 })))
+            .unwrap()
+            .0;
         assert_eq!(view.class, "clock");
     }
 
     #[test]
     fn find_packets_non_va_in_errore() {
         let mcp = mcp_with_frame();
-        let params = SegmentsParams { channel: 1, min_gap_s: None };
+        let params = SegmentsParams {
+            channel: 1,
+            min_gap_s: None,
+        };
         assert!(block_on(mcp.find_packets(Parameters(params))).is_ok());
     }
 
@@ -415,7 +503,11 @@ mod tests {
     #[test]
     fn protocollo_sconosciuto_e_errore() {
         let mcp = mcp_with_frame();
-        let params = DecodeParams { protocol: "xyz".into(), channel: 1, ..Default::default() };
+        let params = DecodeParams {
+            protocol: "xyz".into(),
+            channel: 1,
+            ..Default::default()
+        };
         assert!(block_on(mcp.decode(Parameters(params))).is_err());
     }
 
@@ -426,7 +518,11 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("export.vcd");
         let _ = std::fs::remove_file(&path);
-        let params = ExportParams { path: path.to_string_lossy().into_owned(), format: ExportFormatName::Vcd, decode: None };
+        let params = ExportParams {
+            path: path.to_string_lossy().into_owned(),
+            format: ExportFormatName::Vcd,
+            decode: None,
+        };
         let view = block_on(mcp.export_logic(Parameters(params))).unwrap().0;
         let text = std::fs::read_to_string(&path).unwrap();
         assert!(text.starts_with("$date"));
