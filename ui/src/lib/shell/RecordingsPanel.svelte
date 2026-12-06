@@ -17,6 +17,8 @@
   let busy = $state<string | null>(null)
   let error = $state<string | null>(null)
   let notice = $state<string | null>(null)
+  // Conferma in due clic: la webview di Tauri non mostra window.confirm().
+  let armed = $state<string | null>(null)
 
   async function reload() {
     loading = true
@@ -44,7 +46,13 @@
   }
 
   async function remove(item: RemoteRecording) {
-    if (!confirm(tr('recordingsDeleteConfirm', { nome: item.name }))) return
+    if (armed !== item.name) {
+      armed = item.name
+      error = null
+      notice = tr('recordingsDeleteConfirm', { nome: item.name })
+      return
+    }
+    armed = null
     busy = item.name
     error = null
     notice = null
@@ -111,7 +119,7 @@
               <td style="padding:8px;white-space:nowrap">
                 <div style="display:flex;gap:6px;justify-content:flex-end">
                   <button class="btn" disabled={busy !== null} onclick={() => download(item)}>{tr('recordingsDownload')}</button>
-                  <button class="btn" disabled={busy !== null} onclick={() => remove(item)}>{tr('recordingsDelete')}</button>
+                  <button class="btn" disabled={busy !== null} onclick={() => remove(item)}>{armed === item.name ? tr('recordingsDeleteSure') : tr('recordingsDelete')}</button>
                 </div>
               </td>
             </tr>

@@ -416,11 +416,13 @@ fn finish_remote_recording(
     };
     let keep = *state.keep_copy.lock().unwrap();
     let RecordStopResult {
-        summary,
+        mut summary,
         name,
         bytes,
         sha256,
     } = stop;
+    // L'utente vede il file sul suo computer, non il nome temporaneo sul server.
+    summary.path = dest.display().to_string();
     let download = state.download.clone();
     set_download(&download, &name, 0, bytes, None);
     thread::spawn(move || {
@@ -431,11 +433,20 @@ fn finish_remote_recording(
         };
         let outcome = remote::download(&target, &name, &dest, Some(sha256.as_str()), &progress)
             .and_then(|_| {
+                // Metadati accanto al file, come per le registrazioni locali: `<file>.json`.
+                let sidecar = format!("{name}.json");
+                let mut sidecar_dest = dest.clone().into_os_string();
+                sidecar_dest.push(".json");
+                let has_sidecar =
+                    remote::download(&target, &sidecar, sidecar_dest.as_ref(), None, &|_, _| {})
+                        .is_ok();
                 if keep {
-                    Ok(())
-                } else {
-                    remote::delete_recording(&target, &name)
+                    return Ok(());
                 }
+                if has_sidecar {
+                    remote::delete_recording(&target, &sidecar)?;
+                }
+                remote::delete_recording(&target, &name)
             });
         match outcome {
             Ok(()) => set_download(&download, &name, bytes, bytes, None),

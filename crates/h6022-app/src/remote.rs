@@ -135,7 +135,7 @@ struct Link {
 /// Verifica `/health` (token, versione), apre `/link`, attende `Hello` e avvia il thread del link.
 pub fn connect(target: &RemoteTarget) -> Result<RemoteLink, String> {
     let runtime = new_runtime()?;
-    let opened = runtime.block_on(handshake(target))?;
+    let opened = off_runtime(|| runtime.block_on(handshake(target)))?;
     let (engine, driver) = Engine::driven(opened.status.config);
     let state = Arc::new(Mutex::new(LinkState {
         connected: true,
@@ -488,7 +488,7 @@ fn connect_error(err: tungstenite::Error) -> String {
 }
 
 pub fn list_recordings(target: &RemoteTarget) -> Result<Vec<RemoteRecording>, String> {
-    new_runtime()?.block_on(list_async(target))
+    off_runtime(|| new_runtime()?.block_on(list_async(target)))
 }
 
 async fn list_async(target: &RemoteTarget) -> Result<Vec<RemoteRecording>, String> {
@@ -508,9 +508,19 @@ pub fn download(
     name: &str,
     dest: &Path,
     sha256: Option<&str>,
-    progress: &dyn Fn(u64, u64),
+    progress: &(dyn Fn(u64, u64) + Sync),
 ) -> Result<u64, String> {
     check_name(name)?;
+    off_runtime(|| download_here(target, name, dest, sha256, progress))
+}
+
+fn download_here(
+    target: &RemoteTarget,
+    name: &str,
+    dest: &Path,
+    sha256: Option<&str>,
+    progress: &(dyn Fn(u64, u64) + Sync),
+) -> Result<u64, String> {
     let part = part_path(dest);
     let runtime = new_runtime()?;
     let have = fs::metadata(&part).map(|m| m.len()).unwrap_or(0);
@@ -625,7 +635,7 @@ fn content_range_total(res: &reqwest::Response) -> Option<u64> {
 
 pub fn delete_recording(target: &RemoteTarget, name: &str) -> Result<(), String> {
     check_name(name)?;
-    new_runtime()?.block_on(delete_async(target, name))
+    off_runtime(|| new_runtime()?.block_on(delete_async(target, name)))
 }
 
 async fn delete_async(target: &RemoteTarget, name: &str) -> Result<(), String> {
@@ -640,6 +650,17 @@ async fn delete_async(target: &RemoteTarget, name: &str) -> Result<(), String> {
 }
 
 /// Runtime piccolo per le chiamate HTTP bloccanti dei comandi.
+/// Esegue `f` su un thread senza runtime tokio: i comandi Tauri `async` girano dentro il runtime
+/// di Tauri, dove `block_on` su un runtime nuovo va in panic.
+fn off_runtime<T: Send>(f: impl FnOnce() -> T + Send) -> T {
+    std::thread::scope(|scope| {
+        scope
+            .spawn(f)
+            .join()
+            .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+    })
+}
+
 fn new_runtime() -> Result<tokio::runtime::Runtime, String> {
     tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -713,8 +734,8 @@ fn file_sha256(path: &Path) -> Result<String, String> {
 
 #[cfg(test)]
 mod tests {
-    use std::cell::Cell;
     use std::net::SocketAddr;
+    use std::sync::atomic::{AtomicU64, Ordering};
 
     use h6022_core::sim::SimulatedSource;
     use h6022_server::{ServerConfig, spawn};
@@ -842,14 +863,14 @@ mod tests {
 
         // Scaricamento interrotto a 300 byte: il resto arriva con `Range`.
         fs::write(part_path(&resumed), &source[..300]).unwrap();
-        let last = Cell::new(0);
+        let last = AtomicU64::new(0);
         let bytes = download(&target, &name, &resumed, Some(&sha), &|done, total| {
             assert_eq!(total, 1000);
-            last.set(done);
+            last.store(done, Ordering::Relaxed);
         })
         .unwrap();
         assert_eq!(bytes, 1000);
-        assert_eq!(last.get(), 1000);
+        assert_eq!(last.load(Ordering::Relaxed), 1000);
         assert_eq!(fs::read(&resumed).unwrap(), source);
         assert!(!part_path(&resumed).exists());
 
@@ -917,5 +938,14 @@ mod tests {
         };
         assert!(delete_recording(&target, "../x").is_err());
         assert!(download(&target, "a/b", Path::new("/tmp/x"), None, &|_, _| {}).is_err());
+    }
+
+    #[test]
+    fn le_chiamate_bloccanti_funzionano_dentro_un_runtime() {
+        // Come un comando Tauri `async`: la chiamata arriva da un worker tokio.
+        let outer = tokio::runtime::Runtime::new().unwrap();
+        let value =
+            outer.block_on(async { off_runtime(|| new_runtime().unwrap().block_on(async { 7 })) });
+        assert_eq!(value, 7);
     }
 }
