@@ -1,6 +1,6 @@
 //! Trigger software in streaming.
 
-use h6022_usb::Channel;
+use h6022_usb::{Channel, CodeScale};
 
 use crate::types::{
     Level, LogicCond, LogicOp, Polarity, Slope, TriggerConfig, TriggerKind, WidthCondition,
@@ -77,16 +77,48 @@ impl Trigger {
         }
     }
 
-    /// Esamina un blocco. `ch1`/`ch2` hanno la stessa lunghezza (ch2 vuoto se assente);
+    /// Esamina un blocco in volt. `ch1`/`ch2` hanno la stessa lunghezza (ch2 vuoto se assente);
     /// `first_sample` è l'indice assoluto del primo campione.
     /// Restituisce gli indici assoluti dei campioni di trigger, in ordine, rispettando l'holdoff.
     pub fn feed(&mut self, ch1: &[f32], ch2: &[f32], first_sample: u64) -> Vec<u64> {
+        self.feed_with(ch1, ch2, first_sample, |v| v, |v| v)
+    }
+
+    /// Come `feed`, su codici ADC: `scales` li converte in volt, sonda compresa.
+    /// Le soglie restano in volt, quindi il risultato è identico a `feed` sui volt convertiti.
+    pub fn feed_codes(
+        &mut self,
+        ch1: &[u8],
+        ch2: &[u8],
+        scales: [CodeScale; 2],
+        first_sample: u64,
+    ) -> Vec<u64> {
+        // Una tabella di 256 volt per canale: per ogni campione resta una lettura, senza
+        // calcolo in virgola mobile. I valori sono gli stessi di `CodeScale::volts`.
+        let [t1, t2] = scales.map(|s| std::array::from_fn::<f32, 256, _>(|c| s.volts(c as u8)));
+        self.feed_with(
+            ch1,
+            ch2,
+            first_sample,
+            |c| t1[usize::from(c)],
+            |c| t2[usize::from(c)],
+        )
+    }
+
+    fn feed_with<S: Copy>(
+        &mut self,
+        ch1: &[S],
+        ch2: &[S],
+        first_sample: u64,
+        v1: impl Fn(S) -> f32 + Copy,
+        v2: impl Fn(S) -> f32 + Copy,
+    ) -> Vec<u64> {
         let mut out = Vec::new();
         if matches!(self.config.kind, TriggerKind::Pattern { .. }) {
             // Il pattern usa sempre entrambi i canali: senza ch2 non si valuta nulla.
             let n = ch1.len().min(ch2.len());
             for i in 0..n {
-                self.step_pattern(first_sample + i as u64, ch1[i], ch2[i], &mut out);
+                self.step_pattern(first_sample + i as u64, v1(ch1[i]), v2(ch2[i]), &mut out);
             }
             return out;
         }
@@ -94,21 +126,33 @@ impl Trigger {
             self.config.kind,
             TriggerKind::Logic { .. } | TriggerKind::Sequence { .. }
         ) {
-            // Come il pattern: servono entrambi i canali.
-            let (a, b) = match self.config.source {
-                Channel::Ch1 => (ch1, ch2),
-                Channel::Ch2 => (ch2, ch1),
-            };
-            let n = a.len().min(b.len());
+            // Come il pattern: servono entrambi i canali, `a` è la sorgente.
+            let n = ch1.len().min(ch2.len());
             for i in 0..n {
-                self.step_dual(first_sample + i as u64, a[i], b[i], &mut out);
+                let idx = first_sample + i as u64;
+                let (a, b) = match self.config.source {
+                    Channel::Ch1 => (v1(ch1[i]), v2(ch2[i])),
+                    Channel::Ch2 => (v2(ch2[i]), v1(ch1[i])),
+                };
+                self.step_dual(idx, a, b, &mut out);
             }
             return out;
         }
-        let src = match self.config.source {
-            Channel::Ch1 => ch1,
-            Channel::Ch2 => ch2,
-        };
+        match self.config.source {
+            Channel::Ch1 => self.feed_source(ch1, first_sample, v1, &mut out),
+            Channel::Ch2 => self.feed_source(ch2, first_sample, v2, &mut out),
+        }
+        out
+    }
+
+    /// Trigger su un solo canale.
+    fn feed_source<S: Copy>(
+        &mut self,
+        src: &[S],
+        first_sample: u64,
+        volts: impl Fn(S) -> f32 + Copy,
+        out: &mut Vec<u64>,
+    ) {
         // Percorso diretto per il fronte, il caso più comune: niente match per campione.
         if let TriggerKind::Edge { slope } = self.config.kind {
             let level = self.config.level;
@@ -122,9 +166,9 @@ impl Trigger {
                     scan_edges(
                         src,
                         &mut armed,
-                        |v| v < low,
-                        |v| v >= level,
-                        |i| self.emit(first_sample + i as u64, &mut out),
+                        |c| volts(c) < low,
+                        |c| volts(c) >= level,
+                        |i| self.emit(first_sample + i as u64, out),
                     );
                     self.state.crossing.armed_rise = armed;
                 }
@@ -134,26 +178,25 @@ impl Trigger {
                     scan_edges(
                         src,
                         &mut armed,
-                        |v| v > high,
-                        |v| v <= level,
-                        |i| self.emit(first_sample + i as u64, &mut out),
+                        |c| volts(c) > high,
+                        |c| volts(c) <= level,
+                        |i| self.emit(first_sample + i as u64, out),
                     );
                     self.state.crossing.armed_fall = armed;
                 }
                 Slope::Either => {
-                    for (i, &v) in src.iter().enumerate() {
-                        if self.state.crossing.step(v, level, half).is_some() {
-                            self.emit(first_sample + i as u64, &mut out);
+                    for (i, &c) in src.iter().enumerate() {
+                        if self.state.crossing.step(volts(c), level, half).is_some() {
+                            self.emit(first_sample + i as u64, out);
                         }
                     }
                 }
             }
-            return out;
+            return;
         }
-        for (i, &v) in src.iter().enumerate() {
-            self.step(first_sample + i as u64, v, &mut out);
+        for (i, &c) in src.iter().enumerate() {
+            self.step(first_sample + i as u64, volts(c), out);
         }
-        out
     }
 
     /// Dimentica lo stato (dopo una riconfigurazione).
@@ -346,11 +389,11 @@ impl Trigger {
 /// Fronti di `samples` con armo: `arm` arma, `fire` su un campione armato chiama `on_fire`
 /// con il suo indice e disarma. `armed` passa da un blocco al successivo. Equivale a
 /// `Crossing::step` su un solo fronte, ma scorre i tratti con `position`, senza rami per campione.
-fn scan_edges(
-    samples: &[f32],
+fn scan_edges<S: Copy>(
+    samples: &[S],
     armed: &mut bool,
-    arm: impl Fn(f32) -> bool,
-    fire: impl Fn(f32) -> bool,
+    arm: impl Fn(S) -> bool,
+    fire: impl Fn(S) -> bool,
     mut on_fire: impl FnMut(usize),
 ) {
     let mut i = 0;
@@ -817,5 +860,109 @@ mod tests {
     fn dual_triggers_need_both_channels() {
         let mut t = sequence(0.0);
         assert_eq!(t.feed(&[0.0, 1.0, 0.0], &[], 0), Vec::<u64>::new());
+    }
+
+    /// Tutti i tipi, da entrambe le sorgenti, con scale diverse sui due canali e codici
+    /// saturi a 0 e 255: `feed_codes` deve trovare gli stessi trigger di `feed` sui volt.
+    #[test]
+    fn every_kind_triggers_on_codes_like_on_volts() {
+        let s1 = CodeScale {
+            zero: 127.3,
+            volts_per_code: 0.0391,
+        };
+        let s2 = CodeScale {
+            zero: 129.1,
+            volts_per_code: 0.0196,
+        };
+        // CH1 sinusoide che satura; CH2 onda quadra a frequenza diversa.
+        let c1: Vec<u8> = (0..6000)
+            .map(|i| (128.0 + 180.0 * (i as f32 * 0.011).sin()).clamp(0.0, 255.0) as u8)
+            .collect();
+        let c2: Vec<u8> = (0..6000)
+            .map(|i| if (i / 173) % 2 == 0 { 20 } else { 230 })
+            .collect();
+        let v1: Vec<f32> = c1.iter().map(|&c| s1.volts(c)).collect();
+        let v2: Vec<f32> = c2.iter().map(|&c| s2.volts(c)).collect();
+        let kinds = [
+            TriggerKind::Edge {
+                slope: Slope::Either,
+            },
+            TriggerKind::PulseWidth {
+                polarity: Polarity::Positive,
+                condition: WidthCondition::GreaterThan(50.0 / SR),
+            },
+            TriggerKind::Runt {
+                polarity: Polarity::Positive,
+                low: -1.0,
+                high: 1.5,
+            },
+            TriggerKind::Window {
+                low: -1.0,
+                high: 1.0,
+                enter: true,
+            },
+            TriggerKind::Timeout {
+                slope: Slope::Rising,
+                seconds: 100.0 / SR,
+            },
+            TriggerKind::Pattern {
+                ch1: Level::High,
+                ch2: Level::Low,
+            },
+            TriggerKind::Logic {
+                op: LogicOp::And,
+                conds: [LogicCond::Edge(Slope::Rising), LogicCond::High],
+                other_level: 0.5,
+            },
+            TriggerKind::Sequence {
+                slope_a: Slope::Rising,
+                slope_b: Slope::Falling,
+                other_level: 0.5,
+                delay: 10.0 / SR,
+            },
+        ];
+        let mut fired = 0;
+        for kind in kinds {
+            for source in [Channel::Ch1, Channel::Ch2] {
+                // Livello 5 V: oltre la portata di CH2, mai raggiunto se non saturando CH1.
+                for level in [0.3, 5.0] {
+                    let config = cfg(source, kind, level, 0.1, 0.0);
+                    // Blocchi irregolari: lo stato del trigger deve attraversarli uguale.
+                    let (mut expected, mut got) = (Vec::new(), Vec::new());
+                    let (mut tv, mut tc) = (Trigger::new(config, SR), Trigger::new(config, SR));
+                    let mut start = 0;
+                    for len in [1, 999, 2000, 3000] {
+                        let r = start..start + len;
+                        expected.extend(tv.feed(&v1[r.clone()], &v2[r.clone()], start as u64));
+                        got.extend(tc.feed_codes(&c1[r.clone()], &c2[r], [s1, s2], start as u64));
+                        start += len;
+                    }
+                    fired += usize::from(!expected.is_empty());
+                    assert_eq!(got, expected, "{kind:?} {source:?} livello {level}");
+                }
+            }
+        }
+        // Il confronto ha senso solo se molti casi scattano davvero.
+        assert!(fired >= 12, "solo {fired} casi con trigger");
+    }
+
+    #[test]
+    fn codes_trigger_like_their_volts() {
+        let scale = CodeScale {
+            zero: 128.0,
+            volts_per_code: 0.04,
+        };
+        let codes: Vec<u8> = (0..4000)
+            .map(|i| (128.0 + 100.0 * (i as f32 * 0.013).sin()) as u8)
+            .collect();
+        let volts: Vec<f32> = codes.iter().map(|&c| scale.volts(c)).collect();
+        for slope in [Slope::Rising, Slope::Falling, Slope::Either] {
+            let config = cfg(Channel::Ch2, TriggerKind::Edge { slope }, 1.0, 0.2, 0.0);
+            let expected = Trigger::new(config, SR).feed(&[], &volts, 0);
+            let got =
+                Trigger::new(config, SR).feed_codes(&[], &codes, [CodeScale::IDENTITY, scale], 0);
+            assert!(!expected.is_empty());
+            assert_eq!(got, expected, "{slope:?}");
+        }
     }
 }

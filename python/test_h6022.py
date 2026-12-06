@@ -7,7 +7,7 @@ import unittest
 
 import numpy as np
 
-from h6022 import MAGIC, decode_frame, time_axis
+from h6022 import MAGIC, MAGIC_U8, decode_frame, time_axis
 
 
 def build_frame(
@@ -28,7 +28,30 @@ def build_frame(
     return header + body
 
 
+def build_frame_u8(channels: list[tuple[float, float, list[int]]], n: int) -> bytes:
+    """Messaggio `H6022WS2`: per canale (zero, volts_per_code, codici)."""
+    header = struct.pack("<8sQddIBB2x", MAGIC_U8, 7, 1000.0, 0.0, n, len(channels), 1)
+    scales = b"".join(struct.pack("<ff", zero, vpc) for zero, vpc, _ in channels)
+    return header + scales + b"".join(bytes(codes) for _, _, codes in channels)
+
+
 class DecodeFrameTest(unittest.TestCase):
+    def test_codici_u8_diventano_volt(self) -> None:
+        data = build_frame_u8([(128.0, 0.04, [128, 153, 3]), (100.0, 0.5, [100, 102, 0])], 3)
+
+        frame = decode_frame(data)
+
+        self.assertEqual(frame.ch1.dtype, np.float32)
+        np.testing.assert_allclose(frame.ch1, [0.0, 1.0, -5.0], rtol=1e-6)
+        self.assertIsNotNone(frame.ch2)
+        np.testing.assert_allclose(frame.ch2, [0.0, 1.0, -50.0], rtol=1e-6)
+
+    def test_codici_u8_troncati(self) -> None:
+        data = build_frame_u8([(128.0, 0.04, [128, 153, 3])], 3)
+
+        with self.assertRaises(ValueError):
+            decode_frame(data[:-1])
+
     def test_un_canale(self) -> None:
         data = build_frame([0.5, -1.25, 2.0, 0.0], seq=42, sample_rate=2000.0, t0=-0.001, triggered=0)
 

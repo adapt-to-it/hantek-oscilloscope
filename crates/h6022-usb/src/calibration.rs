@@ -90,15 +90,16 @@ impl Calibration {
 
     /// Converte un campione grezzo in volt all'ingresso della sonda 1:1.
     pub fn to_volts(&self, channel: Channel, range: VoltageRange, raw: u8) -> f32 {
-        let (zero, volts_per_code) = self.linear(channel, range);
-        (f32::from(raw) - zero) * volts_per_code
+        self.scale(channel, range).volts(raw)
     }
 
-    /// Codice dello zero e volt per codice: `to_volts` è `(raw - zero) * volts_per_code`.
-    fn linear(&self, channel: Channel, range: VoltageRange) -> (f32, f32) {
-        let zero = 128.0 + self.offset(channel, range);
+    /// Relazione lineare tra codice e volt per canale e portata, sonda 1:1.
+    pub fn scale(&self, channel: Channel, range: VoltageRange) -> CodeScale {
         let code = f32::from(range.code());
-        (zero, 5.12 * self.gain(channel, range) / (code * 128.0))
+        CodeScale {
+            zero: 128.0 + self.offset(channel, range),
+            volts_per_code: 5.12 * self.gain(channel, range) / (code * 128.0),
+        }
     }
 
     /// Converte un blocco di campioni grezzi in volt, scrivendo in `out` (che viene svuotato).
@@ -109,10 +110,47 @@ impl Calibration {
         raw: &[u8],
         out: &mut Vec<f32>,
     ) {
+        self.scale(channel, range).to_volts_slice(raw, out);
+    }
+}
+
+/// Codice ADC in volt: `(codice - zero) * volts_per_code`.
+///
+/// I campioni restano codici a 8 bit fino a dove serve un valore in volt: la scala li
+/// converte senza perdita, perché ogni codice ha un solo valore.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CodeScale {
+    /// Codice che corrisponde a 0 V.
+    pub zero: f32,
+    pub volts_per_code: f32,
+}
+
+impl CodeScale {
+    /// Identità: il codice vale il suo numero. Solo per i test, niente `Default` di proposito:
+    /// una struttura derivata la userebbe in silenzio mostrando i codici come volt.
+    pub const IDENTITY: CodeScale = CodeScale {
+        zero: 0.0,
+        volts_per_code: 1.0,
+    };
+
+    #[inline]
+    pub fn volts(self, code: u8) -> f32 {
+        (f32::from(code) - self.zero) * self.volts_per_code
+    }
+
+    /// Stessa scala con il fattore di attenuazione della sonda.
+    pub fn with_probe(self, probe: f32) -> CodeScale {
+        CodeScale {
+            volts_per_code: self.volts_per_code * probe,
+            ..self
+        }
+    }
+
+    /// Converte `codes` in volt dentro `out`, che viene svuotato.
+    pub fn to_volts_slice(self, codes: &[u8], out: &mut Vec<f32>) {
         // Formula lineare e non tabella: il calcolo si vettorizza, la lettura per indice no.
-        let (zero, volts_per_code) = self.linear(channel, range);
         out.clear();
-        out.extend(raw.iter().map(|&r| (f32::from(r) - zero) * volts_per_code));
+        out.extend(codes.iter().map(|&c| self.volts(c)));
     }
 }
 

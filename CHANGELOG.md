@@ -3,6 +3,31 @@
 Changes in each release of Hantek Oscilloscope. The installers are on the
 [Releases](https://github.com/adapt-to-it/hantek-oscilloscope/releases) page.
 
+## Unreleased
+
+### Changed
+- Acquisition engine: samples stay as the 8-bit ADC codes from the device, with their
+  calibration and probe scale, through the ring buffer and the frames. Volts are computed
+  only where they are used (measurements, spectrum, recordings, MCP), and no longer in the
+  thread that reads USB; the display and the decimated views find the min/max on the codes
+  and convert two values per column. The conversion is lossless. The ring buffer takes a
+  quarter of the memory (134 MB instead of 537 MB at the longest record with two channels),
+  and copying a frame out of it at that length takes about 4 ms instead of 30 ms. Thanks to
+  @universam1 for the analysis (#13).
+- USB reading runs on its own thread, separate from trigger and frame processing: a pause in
+  processing no longer stops the device's transfers from being re-queued. With injected
+  pauses at 30 MS/s, the stream used to break at every pause over 70 ms; it now holds up to
+  0.6 s.
+
+### Added
+- WebSocket `/ws?format=u8`: ADC codes plus the scale per channel (`H6022WS2`), 4× less data
+  than f32 with the same volts after decoding. The default stays f32 (`H6022WS1`).
+  `python/h6022.py` decodes both: `frames(fmt="u8")`.
+
+### Fixed
+- WebSocket `max_fps`: the limit now keeps a fixed schedule, so `max_fps=30` delivers about
+  30 frames per second instead of about 22 when the engine's frame timing jitters.
+
 ## 0.2.6
 
 ### Fixed

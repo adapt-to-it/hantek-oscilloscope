@@ -8,5 +8,6 @@ pub mod trigger;
 pub mod types;
 
 pub use engine::{Engine, EngineHandle};
-pub use source::{SampleSource, VoltBlock};
+pub use h6022_usb::Block;
+pub use source::SampleSource;
 pub use types::*;

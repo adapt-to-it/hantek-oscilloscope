@@ -6,13 +6,12 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use h6022_dsp::Waveform;
-use h6022_usb::ChannelMode;
+use h6022_usb::{Block, Channel, ChannelMode, CodeScale};
 
-use crate::source::{SampleSource, VoltBlock};
+use crate::source::SampleSource;
 use crate::trigger::Trigger;
 use crate::types::{
-    CoreError, CoreResult, EngineConfig, EngineStats, Frame, RunState, TriggerMode,
+    ChannelSamples, CoreError, CoreResult, EngineConfig, EngineStats, Frame, RunState, TriggerMode,
 };
 
 /// In modalità Auto, senza trigger per questo tempo il motore pubblica un frame non sincronizzato.
@@ -149,9 +148,11 @@ struct Worker {
     shared: Arc<Mutex<Shared>>,
     config: EngineConfig,
     trigger: Trigger,
-    /// Campioni scalati dalla sonda, uno buffer per canale (ch2 vuoto in modalità a un canale).
+    /// Codici ADC, un buffer per canale (ch2 vuoto in modalità a un canale).
     /// Il primo elemento di `ring[i]` ha indice assoluto `ring_start()`.
-    ring: [VecDeque<f32>; 2],
+    ring: [VecDeque<u8>; 2],
+    /// Codice in volt per canale, sonda compresa, per la configurazione corrente.
+    scales: [CodeScale; 2],
     /// Campioni ricevuti dall'ultima configurazione: indice del prossimo campione.
     received: u64,
     /// Indice assoluto del primo campione del segmento corrente.
@@ -167,7 +168,7 @@ struct Worker {
     quiet_since: Instant,
     window_start: Instant,
     window_samples: u64,
-    block: VoltBlock,
+    block: Block,
 }
 
 impl Worker {
@@ -178,6 +179,7 @@ impl Worker {
         shared: Arc<Mutex<Shared>>,
     ) -> Worker {
         let now = Instant::now();
+        let scales = scales_of(source.as_ref(), &config);
         Worker {
             source,
             inbox,
@@ -185,6 +187,7 @@ impl Worker {
             config,
             trigger: Trigger::new(config.trigger, hz_of(&config)),
             ring: [VecDeque::new(), VecDeque::new()],
+            scales,
             received: 0,
             segment_start: 0,
             pending: VecDeque::new(),
@@ -194,7 +197,7 @@ impl Worker {
             quiet_since: now,
             window_start: now,
             window_samples: 0,
-            block: VoltBlock::default(),
+            block: Block::default(),
         }
     }
 
@@ -258,11 +261,15 @@ impl Worker {
             self.pending.clear();
             self.trigger = Trigger::new(config.trigger, hz_of(&config));
             lock(&self.shared).stats.last_segment_samples = 0;
-        } else if config.trigger != self.config.trigger {
+        } else if config.trigger != self.config.trigger || config.probe != self.config.probe {
+            // Con un'altra sonda i trigger trovati e lo stato del trigger valgono per la scala
+            // vecchia: il livello in volt corrisponde ad altri codici.
             self.pending.clear();
             self.trigger = Trigger::new(config.trigger, hz_of(&config));
         }
         self.config = config;
+        // Il buffer contiene codici: una nuova sonda vale anche per i campioni già ricevuti.
+        self.scales = scales_of(self.source.as_ref(), &config);
         lock(&self.shared).config = config;
         self.refresh_state();
         Ok(())
@@ -275,16 +282,10 @@ impl Worker {
         if dual && self.block.ch2.len() != n {
             return false;
         }
-        let [probe1, probe2] = self.config.probe;
-        // Il fattore di sonda si applica sul posto: la sorgente riscrive il blocco a ogni lettura.
-        scale(&mut self.block.ch1, probe1);
-        if dual {
-            scale(&mut self.block.ch2, probe2);
-        }
         // Ogni tratto tra due interruzioni è continuo: trigger e frame non le attraversano.
         let block = std::mem::take(&mut self.block);
         let ch2 =
-            |from: usize, to: usize| -> &[f32] { if dual { &block.ch2[from..to] } else { &[] } };
+            |from: usize, to: usize| -> &[u8] { if dual { &block.ch2[from..to] } else { &[] } };
         let mut triggers = 0;
         let mut from = 0;
         for &at in &block.breaks {
@@ -300,8 +301,8 @@ impl Worker {
     }
 
     /// Campioni consecutivi: trigger, buffer e frame pronti. Restituisce i trigger trovati.
-    fn feed(&mut self, s1: &[f32], s2: &[f32]) -> usize {
-        let triggers = self.trigger.feed(s1, s2, self.received);
+    fn feed(&mut self, s1: &[u8], s2: &[u8]) -> usize {
+        let triggers = self.trigger.feed_codes(s1, s2, self.scales, self.received);
         let cap = RING_RECORDS * self.config.record_length;
         push_capped(&mut self.ring[0], s1, cap);
         if !s2.is_empty() {
@@ -401,8 +402,8 @@ impl Worker {
 
     fn publish(
         &mut self,
-        ch1: Vec<f32>,
-        ch2: Option<Vec<f32>>,
+        ch1: Vec<u8>,
+        ch2: Option<Vec<u8>>,
         t0: f64,
         triggered: bool,
         trigger_sample: Option<u64>,
@@ -412,16 +413,8 @@ impl Worker {
         let mut shared = lock(&self.shared);
         let frame = Arc::new(Frame {
             sequence: shared.stats.frames,
-            ch1: Waveform {
-                samples: ch1,
-                sample_rate: hz,
-                t0,
-            },
-            ch2: ch2.map(|samples| Waveform {
-                samples,
-                sample_rate: hz,
-                t0,
-            }),
+            ch1: ChannelSamples::from_codes(ch1, self.scales[0], hz, t0),
+            ch2: ch2.map(|codes| ChannelSamples::from_codes(codes, self.scales[1], hz, t0)),
             triggered,
             trigger_sample,
             config: self.config,
@@ -440,11 +433,10 @@ impl Worker {
     }
 
     /// Copia `n` campioni per canale a partire dall'indice `from` del buffer.
-    fn cut(&self, from: usize, n: usize) -> (Vec<f32>, Option<Vec<f32>>) {
-        let ch1: Vec<f32> = self.ring[0].range(from..from + n).copied().collect();
+    fn cut(&self, from: usize, n: usize) -> (Vec<u8>, Option<Vec<u8>>) {
+        let ch1 = copy_range(&self.ring[0], from, n);
         let ch2 = if self.is_dual() {
-            let samples: Vec<f32> = self.ring[1].range(from..from + n).copied().collect();
-            Some(samples)
+            Some(copy_range(&self.ring[1], from, n))
         } else {
             None
         };
@@ -491,18 +483,40 @@ impl Worker {
     }
 }
 
-fn scale(samples: &mut [f32], factor: f32) {
-    if factor != 1.0 {
-        samples.iter_mut().for_each(|v| *v *= factor);
-    }
+/// Scala di ogni canale per la portata configurata e la sonda.
+fn scales_of(source: &dyn SampleSource, config: &EngineConfig) -> [CodeScale; 2] {
+    let calibration = source.calibration();
+    let range = config.acquisition.range;
+    [
+        calibration
+            .scale(Channel::Ch1, range[0])
+            .with_probe(config.probe[0]),
+        calibration
+            .scale(Channel::Ch2, range[1])
+            .with_probe(config.probe[1]),
+    ]
 }
 
-fn push_capped(ring: &mut VecDeque<f32>, samples: &[f32], cap: usize) {
+/// Copia `n` elementi da `from`: le due metà contigue del buffer, senza iterare per elemento.
+fn copy_range(ring: &VecDeque<u8>, from: usize, n: usize) -> Vec<u8> {
+    let (a, b) = ring.as_slices();
+    let mut out = Vec::with_capacity(n);
+    let end = from + n;
+    if from < a.len() {
+        out.extend_from_slice(&a[from..end.min(a.len())]);
+    }
+    if end > a.len() {
+        out.extend_from_slice(&b[from.saturating_sub(a.len())..end - a.len()]);
+    }
+    out
+}
+
+fn push_capped(ring: &mut VecDeque<u8>, samples: &[u8], cap: usize) {
     // Scarta prima i campioni in eccesso: se il blocco supera cap, solo la sua coda entra nel buffer.
     let samples = &samples[samples.len().saturating_sub(cap)..];
     let excess = (ring.len() + samples.len()).saturating_sub(cap);
     ring.drain(..excess.min(ring.len()));
-    ring.extend(samples.iter().copied());
+    ring.extend(samples);
 }
 
 fn state_for(mode: TriggerMode, paused: bool, single_done: bool) -> RunState {

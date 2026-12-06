@@ -634,11 +634,12 @@ fn print_measure(frames: &[Arc<Frame>], dual: bool) {
     let last = frames.last();
     let channels = if dual { 2 } else { 1 };
     for index in 0..channels {
-        let waves: Vec<&Waveform> = frames
+        // Un frame alla volta: i volt di un canale vivono solo per la sua misura.
+        let ms: Vec<Measurements> = frames
             .iter()
             .filter_map(|f| channel_wave(f, index))
+            .map(|w| h6022_dsp::measure(&w))
             .collect();
-        let ms: Vec<Measurements> = waves.into_iter().map(h6022_dsp::measure).collect();
 
         println!("CH{} (media su {} frame)", index + 1, ms.len());
         let vpp = mean(&ms, |m| Some(f64::from(m.vpp)));
@@ -659,7 +660,7 @@ fn print_measure(frames: &[Arc<Frame>], dual: bool) {
         println!("  discesa    {}", fmt_value(fall, 3, "µs"));
 
         if let Some(wave) = last.and_then(|f| channel_wave(f, index)) {
-            let spec = h6022_dsp::spectrum::spectrum(wave, Window::FlatTop);
+            let spec = h6022_dsp::spectrum::spectrum(&wave, Window::FlatTop);
             println!("  picchi spettro FlatTop (ultimo frame):");
             let peaks = spec.peaks(5);
             if peaks.is_empty() {
@@ -675,10 +676,10 @@ fn print_measure(frames: &[Arc<Frame>], dual: bool) {
 }
 
 /// Forma d'onda del canale `index` (0 = CH1, 1 = CH2), se presente nel frame.
-fn channel_wave(frame: &Frame, index: usize) -> Option<&Waveform> {
+fn channel_wave(frame: &Frame, index: usize) -> Option<Waveform> {
     match index {
-        0 => Some(&frame.ch1),
-        _ => frame.ch2.as_ref(),
+        0 => Some(frame.ch1.volts()),
+        _ => frame.ch2.as_ref().map(|c| c.volts()),
     }
 }
 

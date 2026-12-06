@@ -47,10 +47,10 @@ fn header(rows: u64, cols: u8) -> Vec<u8> {
 impl FrameWriter for NpyWriter {
     fn write_frame(&mut self, frame: &Frame) -> io::Result<()> {
         self.tally.check(frame)?;
-        let ch2 = frame.ch2.as_ref();
-        for (i, v1) in frame.ch1.samples.iter().enumerate() {
+        let ch2 = frame.ch2.as_ref().map(|c| c.volts());
+        for (i, v1) in frame.ch1.volts().samples.iter().enumerate() {
             self.out.write_all(&v1.to_le_bytes())?;
-            if let Some(ch2) = ch2 {
+            if let Some(ch2) = &ch2 {
                 self.out.write_all(&ch2.samples[i].to_le_bytes())?;
             }
         }
