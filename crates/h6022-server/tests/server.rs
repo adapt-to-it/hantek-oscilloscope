@@ -50,11 +50,59 @@ fn get_health(addr: SocketAddr) -> String {
     response
 }
 
+/// Status della risposta a una GET con l'intestazione Host data.
+fn status_with_host(addr: SocketAddr, path: &str, host: &str) -> u16 {
+    let mut stream = TcpStream::connect(addr).expect("connessione");
+    stream
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+    write!(
+        stream,
+        "GET {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n"
+    )
+    .unwrap();
+    let mut response = String::new();
+    stream.read_to_string(&mut response).unwrap();
+    response[9..12].parse().expect("riga di stato")
+}
+
+#[test]
+fn host_non_di_loopback_rifiutato_su_tutte_le_rotte() {
+    let engine = Engine::start(Box::new(SimulatedSource::bench_default()), config()).unwrap();
+    let addr = SocketAddr::from(([127, 0, 0, 1], 0));
+    let server = spawn(
+        engine.clone(),
+        "simulator",
+        ServerConfig { addr, remote: None },
+    )
+    .unwrap();
+    let bound = server.addr();
+    // DNS rebinding: la pagina di un sito risolve il proprio nome in 127.0.0.1.
+    for path in ["/health", "/ws", "/mcp"] {
+        assert_eq!(
+            status_with_host(bound, path, "attacker.example"),
+            403,
+            "{path}"
+        );
+    }
+    assert_eq!(
+        status_with_host(bound, "/health", &format!("localhost:{}", bound.port())),
+        200
+    );
+    server.shutdown();
+    engine.shutdown().unwrap();
+}
+
 #[test]
 fn health_mcp_e_shutdown() {
     let engine = Engine::start(Box::new(SimulatedSource::bench_default()), config()).unwrap();
     let addr = SocketAddr::from(([127, 0, 0, 1], 0));
-    let server = spawn(engine.clone(), "simulator", ServerConfig { addr }).unwrap();
+    let server = spawn(
+        engine.clone(),
+        "simulator",
+        ServerConfig { addr, remote: None },
+    )
+    .unwrap();
     let bound = server.addr();
     assert_ne!(bound.port(), 0);
 
@@ -132,7 +180,12 @@ mod proxy {
 
             let engine =
                 Engine::start(Box::new(SimulatedSource::bench_default()), config()).unwrap();
-            let server = spawn(engine.clone(), "simulator", ServerConfig { addr }).unwrap();
+            let server = spawn(
+                engine.clone(),
+                "simulator",
+                ServerConfig { addr, remote: None },
+            )
+            .unwrap();
             let up = client
                 .call_tool(CallToolRequestParams::new("device_status"))
                 .await
@@ -142,7 +195,12 @@ mod proxy {
 
             // Server fermato e riavviato: il proxy si ricollega.
             server.shutdown();
-            let server = spawn(engine.clone(), "simulator", ServerConfig { addr }).unwrap();
+            let server = spawn(
+                engine.clone(),
+                "simulator",
+                ServerConfig { addr, remote: None },
+            )
+            .unwrap();
             let again = client
                 .call_tool(CallToolRequestParams::new("device_status"))
                 .await

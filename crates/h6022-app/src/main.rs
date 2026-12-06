@@ -56,6 +56,7 @@ fn main() {
     let (server, server_status) = if with_server {
         let config = h6022_server::ServerConfig {
             addr: std::net::SocketAddr::from(([127, 0, 0, 1], port)),
+            remote: None,
         };
         match h6022_server::spawn_with(engine.clone(), name, config, recorder.clone()) {
             Ok(server) => {

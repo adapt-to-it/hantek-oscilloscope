@@ -1,10 +1,12 @@
 //! Strumenti MCP. Ogni strumento è un metodo di `H6022Mcp` che lavora sullo stato condiviso.
 
+use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::mpsc::Receiver;
 use std::sync::{Arc, MutexGuard};
 use std::time::{Duration, Instant};
 
+use axum::http::request::Parts;
 use h6022_core::{
     ChannelSamples, EngineConfig, EngineHandle, Frame, LogicCond, LogicOp, RunState, Slope,
     TriggerKind, TriggerMode,
@@ -16,9 +18,11 @@ use h6022_record::{Format, RecordLimit, RecordStatus, RecordSummary, Recorder};
 use h6022_usb::{AcquisitionConfig, Channel, ChannelMode, Coupling, SampleRate, VoltageRange};
 use rmcp::handler::server::router::tool::ToolRouter;
 use rmcp::handler::server::wrapper::Parameters;
+use rmcp::model::Extensions;
 use rmcp::{ErrorData, Json, ServerHandler, tool, tool_handler, tool_router};
 
 use crate::AppState;
+use crate::access::{self, RemoteAccess};
 use crate::api::{
     AnalysisView, AnalyzeParams, CaptureParams, ChannelMeasures, CondName, ConfigPatch, ConfigView,
     CouplingName, FormatName, FrameView, LogicOpName, LogicTrigger, MeasureParams, MeasureView,
@@ -29,7 +33,7 @@ use crate::api::{
 
 #[derive(Clone)]
 pub struct H6022Mcp {
-    state: AppState,
+    pub(crate) state: AppState,
     tool_router: ToolRouter<Self>,
 }
 
@@ -52,8 +56,8 @@ impl H6022Mcp {
     #[tool(
         description = "Restituisce stato, contatori, configurazione e registrazione del dispositivo."
     )]
-    pub async fn device_status(&self) -> Result<Json<StatusView>, ErrorData> {
-        Ok(Json(self.status()?))
+    pub async fn device_status(&self, ext: Extensions) -> Result<Json<StatusView>, ErrorData> {
+        Ok(Json(self.status(&ext)?))
     }
 
     #[tool(description = "Restituisce la configurazione corrente del motore.")]
@@ -163,17 +167,17 @@ impl H6022Mcp {
     }
 
     #[tool(description = "Avvia l'acquisizione e restituisce lo stato del dispositivo.")]
-    pub async fn run(&self) -> Result<Json<StatusView>, ErrorData> {
+    pub async fn run(&self, ext: Extensions) -> Result<Json<StatusView>, ErrorData> {
         self.state.engine.run();
-        Ok(Json(self.status()?))
+        Ok(Json(self.status(&ext)?))
     }
 
     #[tool(
         description = "Ferma la pubblicazione dei frame e restituisce lo stato del dispositivo."
     )]
-    pub async fn stop(&self) -> Result<Json<StatusView>, ErrorData> {
+    pub async fn stop(&self, ext: Extensions) -> Result<Json<StatusView>, ErrorData> {
         self.state.engine.pause();
-        Ok(Json(self.status()?))
+        Ok(Json(self.status(&ext)?))
     }
 
     #[tool(
@@ -314,7 +318,13 @@ impl H6022Mcp {
         params: Parameters<RecordParams>,
     ) -> Result<Json<RecordingView>, ErrorData> {
         let mut slot = self.recorder()?;
-        begin_recording(&mut slot, &self.state.engine, params.0).map(Json)
+        begin_recording(
+            &mut slot,
+            &self.state.engine,
+            params.0,
+            self.state.remote.as_deref(),
+        )
+        .map(Json)
     }
 
     #[tool(description = "Ferma la registrazione in corso e restituisce il riepilogo.")]
@@ -360,7 +370,9 @@ impl H6022Mcp {
 }
 
 impl H6022Mcp {
-    fn status(&self) -> Result<StatusView, ErrorData> {
+    /// `ext` porta la richiesta HTTP: serve a comporre `websocket_url` con l'indirizzo che il
+    /// client ha usato, perché in modalità LAN il server ascolta su 0.0.0.0.
+    fn status(&self, ext: &Extensions) -> Result<StatusView, ErrorData> {
         let engine = &self.state.engine;
         let stats = engine.stats();
         let state = match engine.state() {
@@ -391,7 +403,7 @@ impl H6022Mcp {
             warning,
             config: config_view(&engine.config()),
             recording,
-            websocket_url: format!("ws://{}/ws", self.state.addr),
+            websocket_url: websocket_url(self.state.addr, ext),
         })
     }
 
@@ -424,6 +436,17 @@ impl H6022Mcp {
         }
         Ok(())
     }
+}
+
+/// URL del WebSocket per il client: l'`Host` della richiesta, se c'è (il server l'ha già
+/// validato), altrimenti l'indirizzo di ascolto.
+fn websocket_url(addr: SocketAddr, ext: &Extensions) -> String {
+    let host = ext
+        .get::<Parts>()
+        .and_then(|parts| parts.headers.get(axum::http::header::HOST))
+        .and_then(|h| h.to_str().ok())
+        .map_or_else(|| addr.to_string(), str::to_owned);
+    format!("ws://{host}/ws")
 }
 
 #[tool_handler(router = self.tool_router)]
@@ -736,10 +759,12 @@ fn format_name(format: Format) -> FormatName {
 
 /// Avvia una registrazione in `slot`, condiviso da app e MCP. Una registrazione già finita per
 /// limite viene chiusa prima; una ancora attiva dà errore, chiunque l'abbia avviata.
+/// Con `remote` (server in LAN) il file resta nella cartella delle registrazioni e nella quota.
 pub fn begin_recording(
     slot: &mut Option<Recorder>,
     engine: &EngineHandle,
     params: RecordParams,
+    remote: Option<&RemoteAccess>,
 ) -> Result<RecordingView, ErrorData> {
     if let Some(old) = slot.take() {
         if old.status().running {
@@ -750,21 +775,34 @@ pub fn begin_recording(
         }
         let _ = old.stop();
     }
-    let recorder = start_recorder(engine, params)?;
+    let recorder = start_recorder(engine, params, remote)?;
     let view = recording_view(recorder.status());
     *slot = Some(recorder);
     Ok(view)
 }
 
 /// Valida i parametri e avvia una registrazione; la usa `begin_recording`.
-pub fn start_recorder(engine: &EngineHandle, p: RecordParams) -> Result<Recorder, ErrorData> {
+pub fn start_recorder(
+    engine: &EngineHandle,
+    p: RecordParams,
+    remote: Option<&RemoteAccess>,
+) -> Result<Recorder, ErrorData> {
     if p.max_seconds.is_some_and(|s| !(s > 0.0 && s.is_finite())) {
         return Err(invalid("max_seconds deve essere positivo"));
     }
+    let max_bytes = match remote {
+        Some(r) => {
+            confined(&p.path)?;
+            let dir = h6022_record::recordings_dir().map_err(|e| internal(e.to_string()))?;
+            Some(access::quota_left(&dir, r.quota_bytes).map_err(invalid)?)
+        }
+        None => None,
+    };
     let (path, format) = recording_target(&p.path, p.format)?;
     let limit = RecordLimit {
         max_frames: p.max_frames,
         max_seconds: p.max_seconds,
+        max_bytes,
     };
     Recorder::start(engine, &path, format, limit).map_err(record_error)
 }
@@ -806,6 +844,11 @@ pub(crate) fn recording_target(
         path = dir.join(path);
     }
     Ok((path, format))
+}
+
+/// Errore se `raw` esce dalla cartella delle registrazioni (modalità LAN).
+pub(crate) fn confined(raw: &str) -> Result<(), ErrorData> {
+    access::relative_only(std::path::Path::new(raw)).map_err(invalid)
 }
 
 fn record_error(err: std::io::Error) -> ErrorData {
@@ -1065,6 +1108,7 @@ mod tests {
             source: "simulator",
             addr: SocketAddr::from(([127, 0, 0, 1], 6022)),
             recorder: Arc::new(Mutex::new(None)),
+            remote: None,
         }
     }
 
@@ -1081,6 +1125,54 @@ mod tests {
             .build()
             .unwrap()
             .block_on(future)
+    }
+
+    #[test]
+    fn websocket_url_usa_l_host_della_richiesta() {
+        let addr = SocketAddr::from(([0, 0, 0, 0], 6022));
+        assert_eq!(
+            websocket_url(addr, &Extensions::new()),
+            "ws://0.0.0.0:6022/ws"
+        );
+        let (parts, ()) = axum::http::Request::builder()
+            .header("host", "192.168.1.49:6022")
+            .body(())
+            .unwrap()
+            .into_parts();
+        let mut ext = Extensions::new();
+        ext.insert(parts);
+        assert_eq!(websocket_url(addr, &ext), "ws://192.168.1.49:6022/ws");
+    }
+
+    #[test]
+    fn in_lan_la_registrazione_resta_nella_cartella() {
+        let st = state();
+        let remote = RemoteAccess::new(None);
+        let mut slot = None;
+        for path in ["/tmp/h6022-fuori.csv", "../fuori.csv"] {
+            let params = RecordParams {
+                path: path.into(),
+                format: None,
+                max_frames: Some(1),
+                max_seconds: None,
+            };
+            let err = begin_recording(&mut slot, &st.engine, params, Some(&remote)).unwrap_err();
+            assert!(err.message.contains("relativo"), "{path}: {}", err.message);
+        }
+        assert!(slot.is_none());
+        let exhausted = RemoteAccess {
+            quota_bytes: 0,
+            ..RemoteAccess::new(None)
+        };
+        let params = RecordParams {
+            path: "dentro.csv".into(),
+            format: None,
+            max_frames: Some(1),
+            max_seconds: None,
+        };
+        let err = begin_recording(&mut slot, &st.engine, params, Some(&exhausted)).unwrap_err();
+        assert!(err.message.contains("quota"), "{}", err.message);
+        st.engine.shutdown().unwrap();
     }
 
     #[test]

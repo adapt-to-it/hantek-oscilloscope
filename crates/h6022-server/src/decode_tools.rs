@@ -16,12 +16,13 @@ use h6022_dsp::Waveform;
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::{ErrorData, Json, tool, tool_router};
 
+use crate::access::{self, RemoteAccess};
 use crate::api_decode::{
     AnnotationView, ChannelParams, ClassificationView, DecodeParams, DecodeView, ExportFormatName,
     ExportParams, ExportView, MatchView, MatchesView, ParityName, PatternParams, SegmentView,
     SegmentsParams, SegmentsView,
 };
-use crate::tools::{H6022Mcp, channel, internal, invalid, offload, wave_of};
+use crate::tools::{H6022Mcp, channel, confined, internal, invalid, offload, wave_of};
 
 #[tool_router(router = decode_router, vis = "pub(crate)")]
 impl H6022Mcp {
@@ -124,7 +125,8 @@ impl H6022Mcp {
         params: Parameters<ExportParams>,
     ) -> Result<Json<ExportView>, ErrorData> {
         let frame = self.latest()?;
-        offload(move || export_view(&frame, params.0))
+        let remote = self.state.remote.clone();
+        offload(move || export_view(&frame, params.0, remote.as_deref()))
             .await
             .map(Json)
     }
@@ -147,8 +149,18 @@ pub fn classification_view(wave: &Waveform) -> ClassificationView {
     }
 }
 
-pub fn export_view(frame: &Frame, p: ExportParams) -> Result<ExportView, ErrorData> {
+/// Con `remote` (server in LAN) il file resta nella cartella delle registrazioni e nella quota.
+pub fn export_view(
+    frame: &Frame,
+    p: ExportParams,
+    remote: Option<&RemoteAccess>,
+) -> Result<ExportView, ErrorData> {
     {
+        if let Some(r) = remote {
+            confined(&p.path)?;
+            let dir = h6022_record::recordings_dir().map_err(|e| internal(e.to_string()))?;
+            access::quota_left(&dir, r.quota_bytes).map_err(invalid)?;
+        }
         let path = export_target(&p.path, p.format)?;
         let threshold = threshold_of(p.decode.as_ref().and_then(|d| d.threshold_v))?;
         let annotations = match (p.format, &p.decode) {
@@ -432,6 +444,7 @@ mod tests {
             source: "simulator",
             addr: SocketAddr::from(([127, 0, 0, 1], 6022)),
             recorder: Arc::new(Mutex::new(None)),
+            remote: None,
         };
         let rx = state.engine.subscribe();
         rx.recv_timeout(Duration::from_secs(5))

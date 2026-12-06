@@ -92,12 +92,14 @@ enum Command {
     Measure(MeasureArgs),
     /// Avvia il server MCP e WebSocket senza interfaccia grafica.
     Serve {
-        /// Porta su 127.0.0.1.
+        /// Porta su 127.0.0.1, o su tutte le interfacce con --lan.
         #[arg(long, default_value_t = h6022_server::DEFAULT_PORT)]
         port: u16,
         /// Usa il simulatore invece del dispositivo.
         #[arg(long)]
         sim: bool,
+        #[command(flatten)]
+        lan: LanArgs,
         /// Si ferma alla chiusura di stdin: usato da `mcp-proxy` per il server che avvia.
         #[arg(long, hide = true)]
         stop_on_stdin_eof: bool,
@@ -250,8 +252,9 @@ fn run() -> Result<()> {
         Command::Serve {
             port,
             sim,
+            lan,
             stop_on_stdin_eof,
-        } => serve(port, sim, stop_on_stdin_eof),
+        } => serve(port, sim, &lan, stop_on_stdin_eof),
         Command::McpProxy {
             port,
             sim,
@@ -457,7 +460,53 @@ const TRIGGER_HYSTERESIS: f32 = 0.1;
 const PRETRIGGER: f32 = 0.5;
 
 /// Avvia motore e server, poi resta in attesa finché il processo non viene interrotto.
-fn serve(port: u16, sim: bool, stop_on_stdin_eof: bool) -> Result<()> {
+/// Modalità LAN di `serve`.
+#[derive(Debug, clap::Args)]
+struct LanArgs {
+    /// Ascolta su tutte le interfacce: il server è raggiungibile dalla rete locale. I client
+    /// remoti scrivono file solo dentro ~/h6022-recordings, entro la quota.
+    #[arg(long)]
+    lan: bool,
+    /// Segreto chiesto ai client remoti come `Authorization: Bearer <token>`. Preferisci la
+    /// variabile H6022_TOKEN: un argomento è visibile agli altri utenti nell'elenco processi.
+    #[arg(long, requires = "lan")]
+    token: Option<String>,
+    /// Nome accettato nell'intestazione Host oltre agli indirizzi IP, per esempio pi.local.
+    /// Ripetibile.
+    #[arg(long = "allow-host", value_name = "NOME", requires = "lan")]
+    allow_host: Vec<String>,
+    /// Spazio massimo della cartella delle registrazioni, in MB.
+    #[arg(long, value_name = "MB", requires = "lan", default_value_t = h6022_server::access::DEFAULT_QUOTA_BYTES >> 20)]
+    quota_mb: u64,
+}
+
+impl LanArgs {
+    /// Regole del server, `None` senza --lan. Il token viene da --token o da H6022_TOKEN.
+    fn remote(&self) -> Result<Option<h6022_server::RemoteAccess>> {
+        if !self.lan {
+            return Ok(None);
+        }
+        let token = self
+            .token
+            .clone()
+            .or_else(|| std::env::var("H6022_TOKEN").ok())
+            .filter(|t| !t.is_empty());
+        if token
+            .as_ref()
+            .is_some_and(|t| t.chars().any(char::is_whitespace))
+        {
+            anyhow::bail!("il token non può contenere spazi");
+        }
+        Ok(Some(h6022_server::RemoteAccess {
+            token,
+            quota_bytes: self.quota_mb.saturating_mul(1 << 20),
+            extra_hosts: self.allow_host.clone(),
+        }))
+    }
+}
+
+fn serve(port: u16, sim: bool, lan: &LanArgs, stop_on_stdin_eof: bool) -> Result<()> {
+    let remote = lan.remote()?;
     let (source, name): (Box<dyn SampleSource>, &'static str) = if sim {
         (Box::new(SimulatedSource::bench_default()), "simulator")
     } else {
@@ -488,14 +537,46 @@ fn serve(port: u16, sim: bool, stop_on_stdin_eof: bool) -> Result<()> {
         probe: [1.0, 1.0],
     };
     let engine = Engine::start(source, config)?;
+    let ip = if remote.is_some() {
+        [0, 0, 0, 0]
+    } else {
+        [127, 0, 0, 1]
+    };
     let server_config = h6022_server::ServerConfig {
-        addr: std::net::SocketAddr::from(([127, 0, 0, 1], port)),
+        addr: std::net::SocketAddr::from((ip, port)),
+        remote: remote.clone(),
     };
     let server = h6022_server::spawn(engine.clone(), name, server_config)?;
     let addr = server.addr();
-    println!("MCP:       http://{addr}/mcp");
-    println!("WebSocket: ws://{addr}/ws");
-    println!("Per Claude Code: claude mcp add h6022 -- h6022 mcp-proxy");
+    match &remote {
+        None => {
+            println!("MCP:       http://{addr}/mcp");
+            println!("WebSocket: ws://{addr}/ws");
+            println!("Per Claude Code: claude mcp add h6022 -- h6022 mcp-proxy");
+        }
+        Some(r) => {
+            let port = addr.port();
+            println!("Modalità LAN: in ascolto su {addr}");
+            println!("MCP:       http://<indirizzo-ip>:{port}/mcp");
+            println!("WebSocket: ws://<indirizzo-ip>:{port}/ws");
+            println!(
+                "File dei client remoti: solo in ~/h6022-recordings, quota {} MB",
+                r.quota_bytes >> 20
+            );
+            if r.token.is_some() {
+                println!(
+                    "Da un altro computer: claude mcp add --transport http h6022 \\\n  http://<indirizzo-ip>:{port}/mcp --header \"Authorization: Bearer <token>\""
+                );
+            } else {
+                eprintln!(
+                    "Attenzione: senza --token o H6022_TOKEN chiunque sia nella rete può usare l'oscilloscopio."
+                );
+                println!(
+                    "Da un altro computer: claude mcp add --transport http h6022 http://<indirizzo-ip>:{port}/mcp"
+                );
+            }
+        }
+    }
     // Con SIGINT o SIGTERM ferma server e streaming: un processo terminato a metà
     // di uno streaming lascia il firmware senza risposta.
     let (tx, rx) = std::sync::mpsc::channel();

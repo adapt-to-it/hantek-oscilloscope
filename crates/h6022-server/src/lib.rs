@@ -1,4 +1,4 @@
-//! Server locale dell'oscilloscopio su `127.0.0.1`.
+//! Server dell'oscilloscopio: su `127.0.0.1`, o in LAN con le regole di `access`.
 //!
 //! - `/mcp`: Model Context Protocol, trasporto HTTP streamable.
 //! - `/ws`: WebSocket binario con i frame del motore (formato in `ws`).
@@ -12,6 +12,7 @@ use std::sync::{Arc, Mutex};
 use h6022_core::EngineHandle;
 use h6022_record::Recorder;
 
+pub mod access;
 pub mod api;
 pub mod api_decode;
 pub mod decode_tools;
@@ -20,6 +21,7 @@ pub mod proxy;
 pub mod tools;
 pub mod ws;
 
+pub use access::RemoteAccess;
 pub use http::{ServerHandle, spawn, spawn_with};
 
 /// Registrazione in corso o finita per limite, condivisa da chi avvia e ferma i file.
@@ -28,15 +30,19 @@ pub type RecorderSlot = Arc<Mutex<Option<Recorder>>>;
 /// Porta predefinita: 6022, come il modello.
 pub const DEFAULT_PORT: u16 = 6022;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ServerConfig {
     pub addr: SocketAddr,
+    /// Modalità LAN: `addr` può essere un indirizzo di rete e valgono le regole di `access`.
+    /// `None` accetta solo client sulla stessa macchina.
+    pub remote: Option<RemoteAccess>,
 }
 
 impl Default for ServerConfig {
     fn default() -> Self {
         ServerConfig {
             addr: SocketAddr::from(([127, 0, 0, 1], DEFAULT_PORT)),
+            remote: None,
         }
     }
 }
@@ -50,4 +56,6 @@ pub struct AppState {
     /// Indirizzo effettivo dopo il bind, per comporre `websocket_url`.
     pub addr: SocketAddr,
     pub recorder: RecorderSlot,
+    /// Regole della modalità LAN, `None` per il server solo locale.
+    pub remote: Option<Arc<RemoteAccess>>,
 }

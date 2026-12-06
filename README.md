@@ -194,6 +194,38 @@ claude mcp add h6022 -- h6022 mcp-proxy
 The proxy lists the tools itself. On the first tool call it attaches to the app or
 `h6022 serve`, or starts `h6022 serve`. Options: `--port`, `--sim` and `--no-spawn`.
 
+### From another computer on the local network
+
+`h6022 serve --lan` makes the server reachable from the local network, for example a Raspberry
+Pi with the oscilloscope and a PC with the agent. Without `--lan` it accepts only clients on the
+same computer.
+
+```bash
+H6022_TOKEN=choose-a-secret h6022 serve --lan
+```
+
+On the other computer:
+
+```bash
+claude mcp add --transport http h6022 http://<pi-address>:6022/mcp --header "Authorization: Bearer choose-a-secret"
+```
+
+In LAN mode:
+
+- Clients on other computers must send the token. Without a token anyone on the network can
+  use the oscilloscope, and the server warns about it at startup. Clients on the same computer,
+  such as the app and the CLI, do not need it.
+- The server accepts IP addresses and `localhost` in the `Host` header. Add names such as
+  `pi.local` with `--allow-host`. A website opened in a browser cannot reach the server through
+  DNS rebinding.
+- Remote clients write files only inside `~/h6022-recordings`, with relative paths, up to a
+  quota of 2048 MB (`--quota-mb`). A recording stops when the folder reaches the quota.
+- Traffic is plain HTTP: the token and the samples are not encrypted. This is meant for a
+  network you trust. To reach the server from outside it, use a VPN or an SSH tunnel to
+  `127.0.0.1` instead of opening the port on the router.
+
+The Python client takes the token as `frames(url, token=...)`.
+
 ## Python
 
 `python/h6022.py` receives the samples over WebSocket as numpy arrays. See

@@ -23,10 +23,21 @@ Changes in each release of Hantek Oscilloscope. The installers are on the
 - WebSocket `/ws?format=u8`: ADC codes plus the scale per channel (`H6022WS2`), 4× less data
   than f32 with the same volts after decoding. The default stays f32 (`H6022WS1`).
   `python/h6022.py` decodes both: `frames(fmt="u8")`.
+- `h6022 serve --lan`: the MCP and WebSocket server can be reached from other computers on the
+  local network, for example a Raspberry Pi with the oscilloscope and a PC with the agent.
+  Clients on other computers send a token (`--token` or `H6022_TOKEN`). Their files stay
+  inside `~/h6022-recordings`, up to a quota (`--quota-mb`, 2048 MB by default). Without
+  `--lan` the server stays on `127.0.0.1`. Part of #13.
+- Python client: `frames(..., token=...)` for a server started with a token.
 
 ### Fixed
 - WebSocket `max_fps`: the limit now keeps a fixed schedule, so `max_fps=30` delivers about
   30 frames per second instead of about 22 when the engine's frame timing jitters.
+
+### Security
+- The server checks the `Host` and `Origin` headers on every route, `/ws` and `/health`
+  included, and not only on `/mcp`: a website opened in a browser can no longer read the
+  WebSocket stream through DNS rebinding.
 
 ## 0.2.6
 

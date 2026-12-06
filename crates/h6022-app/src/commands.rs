@@ -287,7 +287,7 @@ pub fn start_recording(
     params: RecordParams,
 ) -> Result<RecordingView, String> {
     let mut slot = state.recorder.lock().unwrap();
-    begin_recording(&mut slot, &state.engine, params).map_err(|e| e.message.to_string())
+    begin_recording(&mut slot, &state.engine, params, None).map_err(|e| e.message.to_string())
 }
 
 /// Ferma la registrazione e restituisce il riepilogo.
@@ -315,7 +315,7 @@ pub fn export_logic(
         .engine
         .latest_frame()
         .ok_or("nessun frame da esportare")?;
-    export_view(&frame, params).map_err(|e| e.message.to_string())
+    export_view(&frame, params, None).map_err(|e| e.message.to_string())
 }
 
 #[tauri::command]

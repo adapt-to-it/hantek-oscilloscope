@@ -89,10 +89,12 @@ def frames(
     max_fps: int = 30,
     count: int | None = None,
     fmt: str = "f32",
+    token: str | None = None,
 ) -> Iterator[Frame]:
     """Riceve frame dal server. Si ferma dopo `count` frame, se indicato.
 
     `fmt="u8"` chiede i codici ADC: 4 volte meno banda, stessi volt dopo la decodifica.
+    `token` serve con un server avviato con `h6022 serve --lan --token ...` (o H6022_TOKEN).
     """
     from websockets.sync.client import connect
 
@@ -109,7 +111,8 @@ def frames(
     full_url = urlunsplit(parts._replace(query=query))
 
     received = 0
-    with connect(full_url) as ws:
+    headers = {"Authorization": f"Bearer {token}"} if token else None
+    with connect(full_url, additional_headers=headers) as ws:
         while count is None or received < count:
             message = ws.recv()
             if isinstance(message, str):
