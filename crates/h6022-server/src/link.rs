@@ -150,7 +150,9 @@ pub async fn upgrade(
     // Come in `access`: senza ConnectInfo il client conta come remoto.
     let local = peer.is_some_and(|Extension(ConnectInfo(addr))| addr.ip().is_loopback());
     let remote = if local { None } else { state.remote.clone() };
-    ws.on_upgrade(move |socket| session(socket, state, remote, stop))
+    // I comandi sono JSON brevi e i frame vanno solo dal server al client: 1 MiB basta.
+    ws.max_message_size(1 << 20)
+        .on_upgrade(move |socket| session(socket, state, remote, stop))
 }
 
 async fn session(
@@ -178,6 +180,9 @@ async fn session(
     let (done_tx, mut done_rx) = mpsc::channel::<(u64, Vec<u8>)>(1);
     let mut in_flight = false;
     let mut last_seq: Option<u64> = None;
+    // Le risposte di SetConfig, RecordStart e RecordStop arrivano da task separati: il loop
+    // continua a mandare frame e stato mentre il comando lavora.
+    let (reply_tx, mut reply_rx) = mpsc::unbounded_channel::<ServerMsg>();
 
     loop {
         tokio::select! {
@@ -215,13 +220,32 @@ async fn session(
                     break;
                 }
             }
+            Some(reply) = reply_rx.recv() => {
+                if !send(&mut socket, &reply).await {
+                    break;
+                }
+            }
             msg = socket.recv() => match msg {
                 Some(Ok(Message::Text(text))) => {
-                    if let Ok(cmd) = serde_json::from_str::<ClientMsg>(&text)
-                        && let Some(reply) = command(cmd, &state, remote.clone()).await
-                            && !send(&mut socket, &reply).await {
-                                break;
-                            }
+                    let Ok(cmd) = serde_json::from_str::<ClientMsg>(&text) else {
+                        continue;
+                    };
+                    match cmd {
+                        // Istantanei e senza risposta: restano in ordine nel loop.
+                        ClientMsg::Run => state.engine.run(),
+                        ClientMsg::Pause => state.engine.pause(),
+                        cmd => {
+                            let state = state.clone();
+                            let remote = remote.clone();
+                            let tx = reply_tx.clone();
+                            tokio::spawn(async move {
+                                if let Some(reply) = command(cmd, &state, remote).await {
+                                    // Il loop può essere finito: la risposta non serve più.
+                                    let _ = tx.send(reply);
+                                }
+                            });
+                        }
+                    }
                 }
                 Some(Ok(Message::Close(_))) | None | Some(Err(_)) => break,
                 Some(Ok(_)) => {}

@@ -78,6 +78,12 @@ pub async fn download_in(dir: &Path, name: &str, headers: &HeaderMap) -> Respons
     let Some(path) = file_in(dir, name) else {
         return bad_name();
     };
+    // Come l'elenco: solo file regolari, un collegamento simbolico non porta fuori dalla cartella.
+    match tokio::fs::symlink_metadata(&path).await {
+        Ok(meta) if meta.is_file() => {}
+        Ok(_) => return not_found(),
+        Err(err) => return io_error(err),
+    }
     let mut file = match tokio::fs::File::open(&path).await {
         Ok(file) => file,
         Err(e) => return io_error(e),
@@ -117,7 +123,7 @@ pub async fn delete_in(dir: &Path, name: &str) -> Response {
     let Some(path) = file_in(dir, name) else {
         return bad_name();
     };
-    match tokio::fs::metadata(&path).await {
+    match tokio::fs::symlink_metadata(&path).await {
         Ok(meta) if meta.is_file() => {}
         Ok(_) => return not_found(),
         Err(e) => return io_error(e),
@@ -266,6 +272,24 @@ mod tests {
             ]
         );
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn non_segue_i_collegamenti_simbolici() {
+        let dir = scratch("link");
+        let outside = scratch("link-target");
+        put(&outside, "secret.bin", b"riservato", 100);
+        std::os::unix::fs::symlink(outside.join("secret.bin"), dir.join("l.bin")).unwrap();
+        let res = download_in(&dir, "l.bin", &HeaderMap::new()).await;
+        assert_eq!(res.status(), StatusCode::NOT_FOUND);
+        assert_eq!(
+            delete_in(&dir, "l.bin").await.status(),
+            StatusCode::NOT_FOUND
+        );
+        assert!(outside.join("secret.bin").exists());
+        std::fs::remove_dir_all(&dir).unwrap();
+        std::fs::remove_dir_all(&outside).unwrap();
     }
 
     #[tokio::test]

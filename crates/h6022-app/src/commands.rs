@@ -1,9 +1,9 @@
 //! Comandi invocati dal frontend.
 
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
 use std::sync::atomic::Ordering;
 use std::sync::mpsc::RecvTimeoutError;
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -28,10 +28,14 @@ use h6022_server::link_proto::{RecordStopResult, RemoteRecording};
 use h6022_server::tools::{begin_recording, record_summary_view, recording_view};
 
 use crate::remote::{self, RemoteTarget};
-use crate::state::{AppState, DownloadStatus, current_view, detach, install};
+use crate::state::{AppState, DownloadStatus, current_view, detach, install, spawn_idle};
 
 /// Intervallo minimo tra due frame inviati al display (circa 60 al secondo).
 pub const DISPLAY_INTERVAL_MS: u64 = 16;
+
+/// Serializza gli scambi di sorgente (connessione, simulatore, riprova, scollegamento): due scambi
+/// insieme lascerebbero un collegamento sostituito senza chiuderlo.
+static SOURCE_SWAP: Mutex<()> = Mutex::new(());
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -77,7 +81,8 @@ pub fn status(state: State<'_, AppState>) -> Status {
     let engine = state.engine();
     let config = engine.config();
     let stats = engine.stats();
-    let (remote, recording) = match state.link.lock().unwrap().as_ref() {
+    let link = state.link.lock().unwrap().clone();
+    let (remote, recording) = match link {
         Some(link) => {
             let link_state = link.state();
             let target = link.target();
@@ -349,7 +354,9 @@ pub fn start_recording(
     state: State<'_, AppState>,
     params: RecordParams,
 ) -> Result<RecordingView, String> {
-    if let Some(link) = state.link.lock().unwrap().as_ref() {
+    // Il lock non resta tenuto durante la chiamata al server: si prende l'`Arc` e si rilascia.
+    let link = state.link.lock().unwrap().clone();
+    if let Some(link) = link {
         let dest = local_destination(&app, &params.path)?;
         let millis = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -376,15 +383,10 @@ pub fn stop_recording(
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<RecordSummaryView, String> {
-    let remote_stop = {
-        let link = state.link.lock().unwrap();
-
-        match link.as_ref() {
-            Some(link) => Some((link.target().clone(), link.record_stop()?)),
-            None => None,
-        }
-    };
-    if let Some((target, stop)) = remote_stop {
+    let link = state.link.lock().unwrap().clone();
+    if let Some(link) = link {
+        let target = link.target().clone();
+        let stop = link.record_stop()?;
         return finish_remote_recording(&app, &state, target, stop);
     }
     let recorder = state
@@ -508,13 +510,17 @@ pub fn save_png(png: Vec<u8>) -> Result<String, String> {
 }
 
 /// Sostituisce il motore con il simulatore. Se non parte, resta il motore senza sorgente.
+/// Refuse se una registrazione è in corso.
 #[tauri::command(async)]
 pub fn use_simulator(state: State<'_, AppState>) -> Result<(), String> {
+    let _swap = SOURCE_SWAP.lock().unwrap();
+    ensure_not_recording(&state)?;
     let config = state.engine().config();
     detach(&state);
+    *state.previous_mode.lock().unwrap() = None;
     match Engine::start(Box::new(SimulatedSource::bench_default()), config) {
         Ok(engine) => {
-            install(&state, engine, None, None, "simulator", None);
+            install(&state, engine, None, "simulator", None);
             Ok(())
         }
         Err(e) => {
@@ -525,15 +531,19 @@ pub fn use_simulator(state: State<'_, AppState>) -> Result<(), String> {
 }
 
 /// Riprova ad aprire il dispositivo. Se non risponde, lo stato resta com'è e torna l'errore.
+/// Refuse se una registrazione è in corso.
 #[tauri::command(async)]
 pub fn retry_device(state: State<'_, AppState>) -> Result<(), String> {
+    let _swap = SOURCE_SWAP.lock().unwrap();
+    ensure_not_recording(&state)?;
     let source = HardwareSource::open().map_err(|e| e.to_string())?;
     let firmware = source.firmware_version();
     let config = state.engine().config();
     detach(&state);
+    *state.previous_mode.lock().unwrap() = None;
     match Engine::start(Box::new(source), config) {
         Ok(engine) => {
-            install(&state, engine, None, None, "hardware", Some(firmware));
+            install(&state, engine, None, "hardware", Some(firmware));
             Ok(())
         }
         Err(e) => {
@@ -544,6 +554,7 @@ pub fn retry_device(state: State<'_, AppState>) -> Result<(), String> {
 }
 
 /// Collega il server remoto e ne usa il motore. Se il collegamento fallisce, lo stato non cambia.
+/// Refuse se una registrazione è in corso; il collegamento sostituito viene chiuso.
 #[tauri::command(async)]
 pub fn connect_remote(
     state: State<'_, AppState>,
@@ -557,19 +568,26 @@ pub fn connect_remote(
         port,
         token: token.filter(|t| !t.is_empty()),
     };
-    let link = remote::connect(&target)?;
+    let _swap = SOURCE_SWAP.lock().unwrap();
+    ensure_not_recording(&state)?;
+    let link = Arc::new(remote::connect(&target)?);
     let engine = link.engine();
     detach(&state);
+    *state.previous_mode.lock().unwrap() = None;
     *state.keep_copy.lock().unwrap() = keep_copy;
-    install(&state, engine, None, Some(link), "remote", None);
+    install(&state, engine, Some(link), "remote", None);
     Ok(())
 }
 
 /// Chiude il collegamento remoto: resta il motore senza sorgente.
+/// Refuse se una registrazione è in corso.
 #[tauri::command(async)]
 pub fn disconnect_remote(state: State<'_, AppState>) -> Result<(), String> {
+    let _swap = SOURCE_SWAP.lock().unwrap();
+    ensure_not_recording(&state)?;
     let config = state.engine().config();
     detach(&state);
+    *state.previous_mode.lock().unwrap() = None;
     install_idle(&state, config);
     Ok(())
 }
@@ -603,17 +621,24 @@ pub fn delete_recording(state: State<'_, AppState>, name: String) -> Result<(), 
 
 /// Motore senza sorgente con la configurazione data: non pubblica frame.
 fn install_idle(state: &AppState, config: EngineConfig) {
-    let (engine, driver) = Engine::driven(config);
-    install(state, engine, Some(driver), None, "none", None);
+    install(state, spawn_idle(config), None, "none", None);
+}
+
+/// Errore se una registrazione, locale o remota, è in corso: va fermata prima di cambiare sorgente.
+fn ensure_not_recording(state: &AppState) -> Result<(), String> {
+    let local = state.recorder.lock().unwrap().is_some();
+    let link = state.link.lock().unwrap().clone();
+    let remote = link.is_some_and(|l| l.state().recording.is_some());
+    if local || remote {
+        return Err("ferma prima la registrazione".to_string());
+    }
+    Ok(())
 }
 
 fn remote_target(state: &AppState) -> Result<RemoteTarget, String> {
-    let link = state.link.lock().unwrap();
-    let target = link
-        .as_ref()
-        .map(|l| l.target().clone())
-        .ok_or_else(|| "nessun server remoto collegato".to_string())?;
-    Ok(target)
+    let link = state.link.lock().unwrap().clone();
+    link.map(|l| l.target().clone())
+        .ok_or_else(|| "nessun server remoto collegato".to_string())
 }
 
 fn download_dir(app: &AppHandle) -> Result<PathBuf, String> {

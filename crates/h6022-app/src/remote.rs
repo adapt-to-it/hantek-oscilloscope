@@ -16,7 +16,7 @@ use h6022_server::link::decode_link_frame;
 use h6022_server::link_proto::{
     ClientMsg, LINK_PROTOCOL, LinkStatus, Quota, RecordStopResult, RemoteRecording, ServerMsg,
 };
-use reqwest::header::RANGE;
+use reqwest::header::{CONTENT_RANGE, RANGE};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use tokio::net::TcpStream;
@@ -29,8 +29,10 @@ use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async};
 const HEALTH_WAIT: Duration = Duration::from_secs(2);
 /// Attesa massima per il messaggio `Hello`.
 const HELLO_WAIT: Duration = Duration::from_secs(5);
-/// Attesa massima per la `Reply` di `RecordStart` e `RecordStop`.
+/// Attesa massima per la `Reply` di `RecordStart` e delle altre richieste.
 const REPLY_WAIT: Duration = Duration::from_secs(10);
+/// Attesa massima per la `Reply` di `RecordStop`: il server calcola lo SHA-256 del file.
+const STOP_WAIT: Duration = Duration::from_secs(300);
 /// Intervallo tra due tentativi di riconnessione.
 const RETRY_EVERY: Duration = Duration::from_secs(2);
 /// Ogni quanto il thread del link controlla comandi, messaggi e riconnessione.
@@ -66,7 +68,7 @@ pub struct RemoteLink {
     engine: EngineHandle,
     state: Arc<Mutex<LinkState>>,
     commands: Sender<Command>,
-    thread: Option<thread::JoinHandle<()>>,
+    thread: Mutex<Option<thread::JoinHandle<()>>>,
 }
 
 /// Richieste dal `RemoteLink` al thread del link.
@@ -78,6 +80,16 @@ enum Command {
 enum RecordCmd {
     Start(RecordParams),
     Stop,
+}
+
+impl RecordCmd {
+    /// Attesa della `Reply`: lo `RecordStop` può richiedere minuti.
+    fn wait(&self) -> Duration {
+        match self {
+            RecordCmd::Start(_) => REPLY_WAIT,
+            RecordCmd::Stop => STOP_WAIT,
+        }
+    }
 }
 
 /// Chi attende la `Reply` di un messaggio con `id`.
@@ -116,7 +128,8 @@ struct Link {
     ws: Option<Ws>,
     next_id: u64,
     next_retry: Instant,
-    pending: HashMap<u64, (Instant, Waiter)>,
+    /// Richiesta, attesa massima e chi attende la risposta.
+    pending: HashMap<u64, (Instant, Duration, Waiter)>,
 }
 
 /// Verifica `/health` (token, versione), apre `/link`, attende `Hello` e avvia il thread del link.
@@ -151,7 +164,7 @@ pub fn connect(target: &RemoteTarget) -> Result<RemoteLink, String> {
         engine,
         state,
         commands,
-        thread: Some(thread),
+        thread: Mutex::new(Some(thread)),
     })
 }
 
@@ -181,19 +194,21 @@ impl RemoteLink {
     }
 
     fn request(&self, cmd: RecordCmd) -> Result<Value, String> {
+        let wait = cmd.wait();
         let (reply, answer) = mpsc::channel();
         self.commands
             .send(Command::Record(cmd, reply))
             .map_err(|_| "collegamento chiuso".to_string())?;
         answer
-            .recv_timeout(REPLY_WAIT)
+            .recv_timeout(wait)
             .map_err(|_| "nessuna risposta dal server".to_string())?
     }
 
-    /// Chiude il link e l'handle (`EngineDriver::close`).
-    pub fn close(mut self) {
+    /// Chiude il link e il motore. Si chiama anche sul `RemoteLink` condiviso: il thread si ferma da solo.
+    pub fn close(&self) {
         let _ = self.commands.send(Command::Close);
-        if let Some(thread) = self.thread.take() {
+        let thread = self.thread.lock().unwrap_or_else(|e| e.into_inner()).take();
+        if let Some(thread) = thread {
             let _ = thread.join();
         }
     }
@@ -211,7 +226,7 @@ impl Link {
                         let id = self.new_id();
                         if self.send(&ClientMsg::SetConfig { id, config }).await {
                             self.pending
-                                .insert(id, (Instant::now(), Waiter::Config(reply)));
+                                .insert(id, (Instant::now(), REPLY_WAIT, Waiter::Config(reply)));
                         } else {
                             let _ = reply.send(Err(CoreError::Stopped));
                         }
@@ -248,13 +263,14 @@ impl Link {
 
     async fn record(&mut self, cmd: RecordCmd, reply: Sender<Result<Value, String>>) {
         let id = self.new_id();
+        let wait = cmd.wait();
         let msg = match cmd {
             RecordCmd::Start(params) => ClientMsg::RecordStart { id, params },
             RecordCmd::Stop => ClientMsg::RecordStop { id },
         };
         if self.send(&msg).await {
             self.pending
-                .insert(id, (Instant::now(), Waiter::Record(reply)));
+                .insert(id, (Instant::now(), wait, Waiter::Record(reply)));
         } else {
             let _ = reply.send(Err("collegamento non attivo".to_string()));
         }
@@ -329,7 +345,7 @@ impl Link {
     }
 
     fn resolve(&mut self, id: u64, error: Option<String>, result: Value) {
-        let Some((_, waiter)) = self.pending.remove(&id) else {
+        let Some((_, _, waiter)) = self.pending.remove(&id) else {
             return;
         };
         match waiter {
@@ -351,21 +367,21 @@ impl Link {
         self.ws = None;
         self.next_retry = Instant::now() + RETRY_EVERY;
         self.set_state(|s| s.connected = false);
-        for (_, (_, waiter)) in self.pending.drain() {
+        for (_, (_, _, waiter)) in self.pending.drain() {
             waiter.fail("collegamento perso");
         }
     }
 
-    /// Richieste senza risposta entro `REPLY_WAIT`.
+    /// Richieste senza risposta entro il loro tempo massimo.
     fn expire(&mut self) {
         let late: Vec<u64> = self
             .pending
             .iter()
-            .filter(|(_, (at, _))| at.elapsed() >= REPLY_WAIT)
+            .filter(|(_, (at, wait, _))| at.elapsed() >= *wait)
             .map(|(id, _)| *id)
             .collect();
         for id in late {
-            if let Some((_, waiter)) = self.pending.remove(&id) {
+            if let Some((_, _, waiter)) = self.pending.remove(&id) {
                 waiter.fail("nessuna risposta dal server");
             }
         }
@@ -485,7 +501,8 @@ async fn list_async(target: &RemoteTarget) -> Result<Vec<RemoteRecording>, Strin
 }
 
 /// Scarica `name` in `dest`, riprendendo da `dest` + ".part" se esiste. Controlla lo SHA-256
-/// se indicato. `progress(scaricati, totali)`. Restituisce i byte del file.
+/// se indicato: se il file ripreso non lo rispetta, riscarica una volta da zero.
+/// `progress(scaricati, totali)`. Restituisce i byte del file.
 pub fn download(
     target: &RemoteTarget,
     name: &str,
@@ -495,16 +512,18 @@ pub fn download(
 ) -> Result<u64, String> {
     check_name(name)?;
     let part = part_path(dest);
+    let runtime = new_runtime()?;
     let have = fs::metadata(&part).map(|m| m.len()).unwrap_or(0);
-    new_runtime()?.block_on(fetch(target, name, &part, have, progress))?;
-    if let Some(expected) = sha256 {
-        let actual = file_sha256(&part)?;
-        if !actual.eq_ignore_ascii_case(expected) {
-            let _ = fs::remove_file(&part);
-            return Err(format!(
-                "SHA-256 diverso: atteso {expected}, ottenuto {actual}"
-            ));
-        }
+    runtime.block_on(fetch(target, name, &part, have, progress))?;
+    let mut checked = verify(&part, sha256);
+    if checked.is_err() && have > 0 {
+        // Il .part ripreso non torna: si riparte da zero, una sola volta.
+        runtime.block_on(fetch(target, name, &part, 0, progress))?;
+        checked = verify(&part, sha256);
+    }
+    if let Err(e) = checked {
+        let _ = fs::remove_file(&part);
+        return Err(e);
     }
     let bytes = fs::metadata(&part)
         .map(|m| m.len())
@@ -513,7 +532,22 @@ pub fn download(
     Ok(bytes)
 }
 
-/// Scrive in `part` dal byte `have`, o da zero se il server non riprende (200).
+fn verify(part: &Path, sha256: Option<&str>) -> Result<(), String> {
+    let Some(expected) = sha256 else {
+        return Ok(());
+    };
+    let actual = file_sha256(part)?;
+    if actual.eq_ignore_ascii_case(expected) {
+        Ok(())
+    } else {
+        Err(format!(
+            "SHA-256 diverso: atteso {expected}, ottenuto {actual}"
+        ))
+    }
+}
+
+/// Scrive in `part` dal byte `have`, o da zero se il server non riprende. Con `have` pari alla
+/// lunghezza del file sul server (416) non scrive nulla: il `.part` è già completo.
 async fn fetch(
     target: &RemoteTarget,
     name: &str,
@@ -521,20 +555,21 @@ async fn fetch(
     have: u64,
     progress: &dyn Fn(u64, u64),
 ) -> Result<(), String> {
-    let mut request = authorized(
-        target,
-        client()?.get(base_url(target, &format!("/recordings/{name}"))),
-    );
-    if have > 0 {
-        request = request.header(RANGE, format!("bytes={have}-"));
-    }
-    let res = request.send().await.map_err(|_| UNREACHABLE.to_string())?;
+    let mut res = get(target, name, have).await?;
     if res.status().as_u16() == 416 {
+        if have > 0 && content_range_total(&res) == Some(have) {
+            return Ok(());
+        }
         // Il .part è oltre la fine del file sul server: si riparte da zero al prossimo tentativo.
         let _ = fs::remove_file(part);
         return Err("ripresa non valida: riprova il download".to_string());
     }
-    let resumed = res.status().as_u16() == 206;
+    let mut resumed = have > 0 && res.status().as_u16() == 206;
+    if resumed && content_range_start(&res) != Some(have) {
+        // Il server riparte da un altro byte: si riscarica tutto da zero.
+        res = get(target, name, 0).await?;
+        resumed = false;
+    }
     let res = check(res).await?;
     let base = if resumed { have } else { 0 };
     let total = base + res.content_length().unwrap_or(0);
@@ -557,6 +592,35 @@ async fn fetch(
     file.flush()
         .map_err(|e| format!("scrittura {}: {e}", part.display()))?;
     Ok(())
+}
+
+/// GET di `name`, da `have` se è maggiore di zero.
+async fn get(target: &RemoteTarget, name: &str, have: u64) -> Result<reqwest::Response, String> {
+    let mut request = authorized(
+        target,
+        client()?.get(base_url(target, &format!("/recordings/{name}"))),
+    );
+    if have > 0 {
+        request = request.header(RANGE, format!("bytes={have}-"));
+    }
+    request.send().await.map_err(|_| UNREACHABLE.to_string())
+}
+
+/// Byte iniziale di un `Content-Range: bytes inizio-fine/totale` (206).
+fn content_range_start(res: &reqwest::Response) -> Option<u64> {
+    let value = res.headers().get(CONTENT_RANGE)?.to_str().ok()?;
+    value
+        .strip_prefix("bytes ")?
+        .split('-')
+        .next()?
+        .parse()
+        .ok()
+}
+
+/// Lunghezza totale da `Content-Range`: `bytes */totale` (416) o `bytes inizio-fine/totale` (206).
+fn content_range_total(res: &reqwest::Response) -> Option<u64> {
+    let value = res.headers().get(CONTENT_RANGE)?.to_str().ok()?;
+    value.rsplit('/').next()?.parse().ok()
 }
 
 pub fn delete_recording(target: &RemoteTarget, name: &str) -> Result<(), String> {
@@ -673,6 +737,30 @@ mod tests {
             .collect()
     }
 
+    /// Server di prova su una porta libera, con un motore simulato.
+    fn test_server() -> (EngineHandle, h6022_server::ServerHandle, RemoteTarget) {
+        let engine = Engine::start(
+            Box::new(SimulatedSource::bench_default()),
+            ViewSettings::default().initial_config(),
+        )
+        .unwrap();
+        let server = spawn(
+            engine.clone(),
+            "simulator",
+            ServerConfig {
+                addr: SocketAddr::from(([127, 0, 0, 1], 0)),
+                remote: None,
+            },
+        )
+        .unwrap();
+        let target = RemoteTarget {
+            host: "127.0.0.1".into(),
+            port: server.addr().port(),
+            token: None,
+        };
+        (engine, server, target)
+    }
+
     #[test]
     fn collegamento_frame_e_set_config() {
         let engine = Engine::start(
@@ -781,6 +869,42 @@ mod tests {
 
         let _ = fs::remove_file(&fresh);
         let _ = fs::remove_file(&resumed);
+        server.shutdown();
+    }
+
+    #[test]
+    fn ripresa_errata_o_gia_completa() {
+        let (_engine, server, target) = test_server();
+        let dir = h6022_record::recordings_dir().unwrap();
+        let name = format!("h6022-test-remote-fix-{}.bin", std::process::id());
+        let source: Vec<u8> = (0..1000u32).map(|i| (i % 251) as u8).collect();
+        fs::write(dir.join(&name), &source).unwrap();
+        let sha = sha_of(&source);
+        let tmp = std::env::temp_dir();
+        let wrong = tmp.join(format!("h6022-test-{}-errata.bin", std::process::id()));
+        let full = tmp.join(format!("h6022-test-{}-completa.bin", std::process::id()));
+
+        // Il .part ha 300 byte sbagliati: lo SHA non torna e si riscarica da zero.
+        fs::write(part_path(&wrong), vec![0xAA; 300]).unwrap();
+        assert_eq!(
+            download(&target, &name, &wrong, Some(&sha), &|_, _| {}).unwrap(),
+            1000
+        );
+        assert_eq!(fs::read(&wrong).unwrap(), source);
+        assert!(!part_path(&wrong).exists());
+
+        // Il .part è lungo quanto il file: il 416 lo accetta, lo SHA lo conferma e lo rinomina.
+        fs::write(part_path(&full), &source).unwrap();
+        assert_eq!(
+            download(&target, &name, &full, Some(&sha), &|_, _| {}).unwrap(),
+            1000
+        );
+        assert_eq!(fs::read(&full).unwrap(), source);
+        assert!(!part_path(&full).exists());
+
+        let _ = fs::remove_file(&wrong);
+        let _ = fs::remove_file(&full);
+        delete_recording(&target, &name).unwrap();
         server.shutdown();
     }
 

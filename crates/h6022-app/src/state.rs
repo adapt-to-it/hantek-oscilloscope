@@ -4,8 +4,12 @@ use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, AtomicUsize};
 use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::Duration;
 
-use h6022_core::{EngineDriver, EngineHandle, TriggerMode};
+use h6022_core::{
+    DriverCommand, Engine, EngineConfig, EngineHandle, EngineStats, RunState, TriggerMode,
+};
 use h6022_server::{RecorderSlot, ServerConfig, ServerHandle, spawn_with};
 use h6022_view::analysis::{SpectrumView, WindowName};
 use h6022_view::measures::MeasureSnapshot;
@@ -37,10 +41,9 @@ pub struct AppState {
     pub analysis: Mutex<AnalysisCache>,
     /// Motore in uso: locale, remoto o quello senza sorgente. Si sostituisce con `install`.
     pub engine: Arc<Mutex<EngineHandle>>,
-    /// Driver del motore senza sorgente: lo tiene vivo, non pubblica mai frame.
-    pub idle: Mutex<Option<EngineDriver>>,
-    /// Collegamento al server remoto, presente solo in modalità remota.
-    pub link: Mutex<Option<RemoteLink>>,
+    /// Collegamento al server remoto, presente solo in modalità remota. Il lock non si tiene
+    /// durante le chiamate bloccanti: si clona l'`Arc`.
+    pub link: Mutex<Option<Arc<RemoteLink>>>,
     /// "hardware", "simulator", "remote" o "none".
     pub source: Mutex<String>,
     /// Versione del firmware; `None` con il simulatore o da remoto.
@@ -88,33 +91,58 @@ pub fn current_view(view: &Mutex<ViewSettings>, engine: &EngineHandle) -> ViewSe
     *view
 }
 
-/// Ferma la registrazione locale e il server MCP, chiude il collegamento e il motore in uso.
-pub fn detach(state: &AppState) {
-    if let Some(recorder) = state.recorder.lock().unwrap().take() {
-        let _ = recorder.stop();
-    }
-    if let Some(server) = state.server.lock().unwrap().take() {
-        server.shutdown();
-    }
-    if let Some(link) = state.link.lock().unwrap().take() {
-        link.close();
-    }
-    let _ = state.engine.lock().unwrap().shutdown();
-    *state.idle.lock().unwrap() = None;
+/// Motore senza sorgente con la configurazione data: non pubblica frame. Un thread legge i
+/// comandi del driver, altrimenti `set_config` resterebbe in attesa di una risposta mai arrivata.
+pub fn spawn_idle(config: EngineConfig) -> EngineHandle {
+    let (engine, driver) = Engine::driven(config);
+    thread::spawn(move || {
+        loop {
+            match driver.recv_timeout(Duration::from_millis(500)) {
+                Some(DriverCommand::SetConfig(config, reply)) => {
+                    driver.update(config, RunState::Stopped, EngineStats::default());
+                    let _ = reply.send(Ok(()));
+                }
+                // Senza sorgente non c'è acquisizione: avvio e pausa non fanno nulla.
+                Some(DriverCommand::Run | DriverCommand::Pause) | None => {}
+                Some(DriverCommand::Shutdown) => {
+                    driver.close();
+                    break;
+                }
+            }
+        }
+    });
+    engine
 }
 
-/// Installa il motore nuovo e la sorgente, poi riavvia il server MCP se la sorgente è locale.
-/// Chiamare dopo `detach`.
+/// Ferma la registrazione locale e il server MCP, chiude il collegamento e il motore in uso.
+/// I lock servono solo a togliere i valori: le chiamate bloccanti avvengono a lock rilasciati.
+pub fn detach(state: &AppState) {
+    let recorder = state.recorder.lock().unwrap().take();
+    let server = state.server.lock().unwrap().take();
+    let link = state.link.lock().unwrap().take();
+    let engine = state.engine();
+    if let Some(recorder) = recorder {
+        let _ = recorder.stop();
+    }
+    if let Some(server) = server {
+        server.shutdown();
+    }
+    if let Some(link) = link {
+        link.close();
+    }
+    let _ = engine.shutdown();
+}
+
+/// Installa il motore nuovo, il collegamento remoto se c'è e la sorgente, poi riavvia il server
+/// MCP se la sorgente è locale. Chiamare dopo `detach`.
 pub fn install(
     state: &AppState,
     engine: EngineHandle,
-    idle: Option<EngineDriver>,
-    link: Option<RemoteLink>,
+    link: Option<Arc<RemoteLink>>,
     source: &str,
     firmware: Option<u16>,
 ) {
     *state.engine.lock().unwrap() = engine;
-    *state.idle.lock().unwrap() = idle;
     *state.link.lock().unwrap() = link;
     *state.source.lock().unwrap() = source.to_string();
     *state.firmware.lock().unwrap() = firmware;
@@ -144,12 +172,8 @@ pub fn start_server(state: &AppState) {
         addr: SocketAddr::from(([127, 0, 0, 1], state.port)),
         remote: None,
     };
-    let status = match spawn_with(
-        state.engine.lock().unwrap().clone(),
-        name,
-        config,
-        state.recorder.clone(),
-    ) {
+    let engine = state.engine();
+    let status = match spawn_with(engine, name, config, state.recorder.clone()) {
         Ok(server) => {
             let status = format!("MCP http://{}/mcp", server.addr());
             *state.server.lock().unwrap() = Some(server);
@@ -162,4 +186,31 @@ pub fn start_server(state: &AppState) {
 
 fn set_server_status(state: &AppState, status: &str) {
     *state.server_status.lock().unwrap() = status.to_string();
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::mpsc;
+
+    use h6022_view::settings::ViewSettings;
+
+    use super::*;
+
+    #[test]
+    fn senza_sorgente_set_config_risponde_subito() {
+        let engine = spawn_idle(ViewSettings::default().initial_config());
+        let mut config = engine.config();
+        config.trigger.level = 1.25;
+        let worker = engine.clone();
+        let (done, answer) = mpsc::channel();
+        thread::spawn(move || {
+            let _ = done.send(worker.set_config(config));
+        });
+        let result = answer
+            .recv_timeout(Duration::from_secs(1))
+            .expect("set_config non risponde entro 1 s");
+        assert!(result.is_ok());
+        assert_eq!(engine.config().trigger.level, 1.25);
+        let _ = engine.shutdown();
+    }
 }

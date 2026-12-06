@@ -32,27 +32,21 @@ fn main() {
     let config = view.initial_config();
 
     // Motore e sorgente iniziali. Senza sorgente il motore esiste ma non pubblica frame.
-    let (engine, idle, source, firmware): (
-        EngineHandle,
-        Option<h6022_core::EngineDriver>,
-        &str,
-        Option<u16>,
-    ) = if simulated {
+    let (engine, source, firmware): (EngineHandle, &str, Option<u16>) = if simulated {
         let engine = Engine::start(Box::new(SimulatedSource::bench_default()), config)
             .expect("avvio del motore");
-        (engine, None, "simulator", None)
+        (engine, "simulator", None)
     } else {
         match HardwareSource::open() {
             Ok(source) => {
                 let firmware = source.firmware_version();
                 let source: Box<dyn SampleSource> = Box::new(source);
                 let engine = Engine::start(source, config).expect("avvio del motore");
-                (engine, None, "hardware", Some(firmware))
+                (engine, "hardware", Some(firmware))
             }
             Err(e) => {
                 eprintln!("dispositivo non disponibile ({e}): nessuna sorgente");
-                let (engine, driver) = Engine::driven(config);
-                (engine, Some(driver), "none", None)
+                (state::spawn_idle(config), "none", None)
             }
         }
     };
@@ -60,7 +54,6 @@ fn main() {
     let state = AppState {
         analysis: Mutex::new(Default::default()),
         engine: Arc::new(Mutex::new(engine)),
-        idle: Mutex::new(idle),
         link: Mutex::new(None),
         source: Mutex::new(source.to_string()),
         firmware: Mutex::new(firmware),
