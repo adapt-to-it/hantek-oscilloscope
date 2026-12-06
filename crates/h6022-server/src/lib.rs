@@ -3,6 +3,8 @@
 //! - `/mcp`: Model Context Protocol, trasporto HTTP streamable.
 //! - `/ws`: WebSocket binario con i frame del motore (formato in `ws`).
 //! - `/health`: `{"ok":true,"version":"..."}`.
+//! - `/link`: WebSocket con cui l'app guida da remoto il motore (`link_proto`).
+//! - `/recordings`: file della cartella delle registrazioni (`recordings`).
 //!
 //! Il server gira in un runtime tokio su un thread proprio: GUI e CLI restano sincrone.
 
@@ -17,7 +19,10 @@ pub mod api;
 pub mod api_decode;
 pub mod decode_tools;
 pub mod http;
+pub mod link;
+pub mod link_proto;
 pub mod proxy;
+pub mod recordings;
 pub mod tools;
 pub mod ws;
 

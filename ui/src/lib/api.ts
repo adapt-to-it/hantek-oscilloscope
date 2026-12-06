@@ -1,5 +1,5 @@
 import { Channel, invoke } from '@tauri-apps/api/core'
-import type { AcquisitionSettings, ClassificationView, ToolSettings, DecodeParams, DecodeView, ExportParams, ExportView, RecordingView, RecordParams, RecordSummaryView, MeasureSnapshot, SpectrumView, Status, ViewSettings, ViewMode, WindowName, XyView } from './types'
+import type { AcquisitionSettings, ClassificationView, ToolSettings, DecodeParams, DecodeView, ExportParams, ExportView, RecordingView, RecordParams, RecordSummaryView, MeasureSnapshot, RemoteRecording, SpectrumView, Status, ViewSettings, ViewMode, WindowName, XyView } from './types'
 import type { RunCommand } from './shell/keys'
 
 // Wrapper tipizzati dei comandi definiti in crates/h6022-app/src/commands.rs.
@@ -103,4 +103,37 @@ export function classify(channel: 1 | 2): Promise<ClassificationView | null> {
 /** Salva il PNG del display in ~/h6022-recordings; restituisce il percorso del file. */
 export function savePng(png: Uint8Array): Promise<string> {
   return invoke<string>('save_png', { png: Array.from(png) })
+}
+
+/** Collega un 6022BE in rete; rifiutato con un messaggio se host, porta o token non sono validi o il collegamento fallisce. */
+export function connectRemote(target: { host: string; port: number; token: string | null; keepCopy: boolean }): Promise<void> {
+  return invoke<void>('connect_remote', { ...target })
+}
+
+export function disconnectRemote(): Promise<void> {
+  return invoke<void>('disconnect_remote')
+}
+
+/** Torna al simulatore. */
+export function useSimulator(): Promise<void> {
+  return invoke<void>('use_simulator')
+}
+
+/** Cerca di nuovo il dispositivo USB. */
+export function retryDevice(): Promise<void> {
+  return invoke<void>('retry_device')
+}
+
+/** Registrazioni salvate sul dispositivo remoto. */
+export function remoteRecordings(): Promise<RemoteRecording[]> {
+  return invoke<RemoteRecording[]>('remote_recordings')
+}
+
+/** Scarica una registrazione remota; restituisce il percorso del file locale. */
+export function downloadRecording(name: string): Promise<string> {
+  return invoke<string>('download_recording', { name })
+}
+
+export function deleteRecording(name: string): Promise<void> {
+  return invoke<void>('delete_recording', { name })
 }

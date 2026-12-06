@@ -75,21 +75,21 @@ pub mod fault {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum Channel {
     Ch1,
     Ch2,
 }
 
 /// Numero di canali acquisiti. Il discriminante è il valore inviato al firmware.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum ChannelMode {
     Single = 1,
     Dual = 2,
 }
 
 /// Portata verticale. Il discriminante è il codice del firmware (guadagno).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum VoltageRange {
     /// ±5 V
     V5 = 1,
@@ -101,12 +101,12 @@ pub enum VoltageRange {
     V0_5 = 10,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum Coupling {
     Ac,
     Dc,
 }
 
 /// Frequenza di campionamento, identificata dall'id del firmware (comando 0xe2).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct SampleRate(pub u8);

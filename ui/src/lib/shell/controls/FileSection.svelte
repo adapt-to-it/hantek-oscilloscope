@@ -11,9 +11,11 @@
     recording: RecordingView | null
     /** Avvio e arresto da qui: App la segna come propria e la chiude al limite raggiunto. */
     onrecording?: (r: RecordingView | null) => void
+    /** Collegato a un server remoto: le registrazioni vengono scaricate in Download. */
+    remote?: boolean
   }
 
-  let { decoder, recording, onrecording }: Props = $props()
+  let { decoder, recording, onrecording, remote = false }: Props = $props()
 
   const RECORD_FORMATS: readonly { value: RecordFormat; label: string }[] = [
     { value: 'csv', label: 'CSV' },
@@ -142,5 +144,5 @@
     {/if}
   </div>
 
-  <div style="font-size:12px;color:#8a94a1">{tr('filesIn', { dir: '~/h6022-recordings' })}</div>
+  <div style="font-size:12px;color:#8a94a1">{remote ? tr('filesInRemote') : tr('filesIn', { dir: '~/h6022-recordings' })}</div>
 </div>

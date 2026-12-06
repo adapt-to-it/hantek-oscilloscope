@@ -148,7 +148,7 @@ export const HELP_FR: Record<HelpId, HelpText> = {
   },
   recording: {
     title: 'Enregistrement',
-    text: 'Enregistre les trames acquises dans un fichier CSV, NPY ou WAV, dans le dossier h6022-recordings. Tu peux l’arrêter à la main ou après un nombre de trames ou de secondes. Pendant l’enregistrement, la barre du haut affiche REC.',
+    text: 'Enregistre les trames en CSV, NPY ou WAV dans h6022-recordings. Avec un appareil distant, il enregistre sur le serveur puis télécharge le fichier dans Téléchargements. Arrêt manuel ou après trames ou secondes ; REC en haut.',
   },
   decoder: {
     title: 'Décodeur',
@@ -156,11 +156,11 @@ export const HELP_FR: Record<HelpId, HelpText> = {
   },
   mcp: {
     title: 'Serveur MCP',
-    text: 'Le serveur MCP démarre avec l’application sur le port 6022. Un client comme Claude Code l’utilise pour lire des mesures, acquérir et décoder. Avec le point vert, le serveur est joignable.',
+    text: 'Le serveur MCP démarre avec l’application sur le port 6022 : un client comme Claude Code l’utilise pour mesurer, acquérir et décoder. Avec un appareil distant il est arrêté : les agents utilisent le MCP de l’ordinateur distant.',
   },
   device: {
     title: 'Appareil',
-    text: 'Affiche la source des données : Hantek 6022BE via USB ou le simulateur. Le menu indique le firmware et l’étalonnage. Si l’appareil n’apparaît pas, rebranche le câble USB.',
+    text: 'Source des données : 6022BE en USB, simulateur ou 6022BE distant. Connecter à distance… rejoint un h6022 serve --lan du réseau avec hôte, port et jeton. Le menu montre état, hôte et espace ; Déconnecter laisse sans source.',
   },
   trend: {
     title: 'Tendance de la mesure',

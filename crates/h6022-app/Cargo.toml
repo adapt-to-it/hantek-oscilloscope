@@ -22,3 +22,8 @@ h6022-core = { path = "../h6022-core" }
 h6022-record = { path = "../h6022-record" }
 h6022-server = { path = "../h6022-server" }
 h6022-view = { path = "../h6022-view" }
+tokio.workspace = true
+tokio-tungstenite.workspace = true
+reqwest.workspace = true
+sha2.workspace = true
+futures-util.workspace = true

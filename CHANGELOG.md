@@ -3,6 +3,27 @@
 Changes in each release of Hantek Oscilloscope. The installers are on the
 [Releases](https://github.com/adapt-to-it/hantek-oscilloscope/releases) page.
 
+## Unreleased
+
+### Added
+- Remote device in the desktop app: **Connect remote…** links the app to an `h6022 serve --lan`
+  on another computer of the local network (host, port, token). The trace, the controls and the
+  measurements work as with a local device; frames travel as 8-bit codes over the new `/link`
+  WebSocket. If the link drops, the app reconnects on its own. Part of #13.
+- Remote recordings: REC on a remote device records on the server and then downloads the file
+  into the Downloads folder of the computer running the app, with resume and a SHA-256 check.
+  **Keep a copy on the device** leaves the file on the server too. The **Recordings on
+  device** panel lists, downloads and deletes the files kept on the server (`/recordings`).
+- Without `--sim` and without a device the app now starts with no source, instead of falling
+  back to the simulator: the top bar offers Simulator, Retry USB and Connect remote.
+
+### Changed
+- In remote mode the app's MCP server is off: agents connect to the server's own MCP instead.
+
+### Fixed
+- Frames per second in the footer are averaged over 2 s, so a source whose counters arrive in
+  bursts no longer alternates between 0 and twice the real rate.
+
 ## 0.2.7
 
 ### Changed

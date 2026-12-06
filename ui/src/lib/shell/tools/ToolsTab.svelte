@@ -18,9 +18,11 @@
     onrecording: (r: RecordingView | null) => void
     /** Vista attiva: la traccia M esiste solo nella vista Tempo. */
     mode?: ViewMode
+    /** Collegato a un server remoto. */
+    remote?: boolean
   }
 
-  let { view, decoder, tools, ontools, recording, onrecording, mode = 'time' }: Props = $props()
+  let { view, decoder, tools, ontools, recording, onrecording, mode = 'time', remote = false }: Props = $props()
 
   // Le etichette sono funzioni: leggono la lingua corrente al render.
   const MATH_OPTIONS: readonly { value: MathOp; label: () => string }[] = [
@@ -91,7 +93,7 @@
 <div style="display:flex;flex-direction:column">
   <div style="padding:14px;border-bottom:1px solid #20262e">
     <Tip id="recording">
-      <FileSection {decoder} {recording} {onrecording} />
+      <FileSection {decoder} {recording} {onrecording} {remote} />
     </Tip>
   </div>
 

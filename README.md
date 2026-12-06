@@ -36,7 +36,9 @@ Python API all use that engine.
   **Not tested yet with real signals.**
 - **Recording and export**: CSV, NumPy `.npy`, WAV, VCD.
 - **Automation**: MCP server over streamable HTTP, binary WebSocket for Python and numpy.
-- **Interface** in English, Italian, French and Spanish. Press `i` to show an explanation of
+- **Remote device**: the app can use a 6022BE connected to another computer on the local network,
+  for example a Raspberry Pi next to the circuit.
+- **Interface** in English, Italian, French, Spanish and German. Press `i` to show an explanation of
   any control.
 
 | Spectrum | XY mode |
@@ -143,6 +145,46 @@ cargo run --release -p h6022-cli -- info
 
 The CLI offers the `info`, `capture`, `bench`, `eeprom`, `measure`, `serve`, `mcp-proxy` and
 `tool` commands. `measure` takes `--probe1` and `--probe2` for x10 probes.
+
+## Use the oscilloscope from another computer
+
+The app can show and control a 6022BE connected to another computer on the local network, for
+example a Raspberry Pi next to the circuit and a laptop at the desk.
+
+On the computer with the oscilloscope, start the server in LAN mode with a token of your choice.
+The app must not run there, because the USB device has a single owner:
+
+```bash
+H6022_TOKEN=choose-a-secret h6022 serve --lan
+```
+
+In the app on the other computer:
+
+1. Without a local device the top bar shows **No device · Connect remote…**: click it. With a
+   local device or the simulator, open the device menu from the same chip and choose
+   **Connect remote…**.
+2. Enter the address of the computer with the oscilloscope, port `6022` and the token, then
+   click **Connect**. The chip shows **Remote · `address`** and the trace starts.
+3. Controls, trigger, measurements, spectrum and decoders work as with a local device. If the
+   network drops, the app reconnects on its own.
+4. **Disconnect** in the device menu closes the link and leaves the app without a source.
+
+The app remembers address, port and token for the next time.
+
+**Recordings.** REC records on the server, next to the device, and when you stop the app
+downloads the file into the **Downloads** folder of your computer, with a progress badge in the
+top bar. The download resumes after an interruption and checks the SHA-256 of the file. With
+**Keep a copy on the device**, in the connect dialog, the file also stays on the server.
+**Recordings on device…**, in the device menu, lists the files kept on the server, with their
+size, and downloads or deletes them. The space is limited by the server quota (`--quota-mb`,
+2048 MB by default) and is shown in the device menu.
+
+**MCP.** While the app uses a remote device its own MCP server is off: agents connect to the
+MCP server of the computer with the oscilloscope, as described in
+[From another computer on the local network](#from-another-computer-on-the-local-network).
+
+The link is plain HTTP and WebSocket, protected by the token. It is meant for a network you
+trust; to reach a server outside it, use a VPN.
 
 ## Use with AI agents
 
