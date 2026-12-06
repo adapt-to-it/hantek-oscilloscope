@@ -15,12 +15,20 @@ pub const LINK_PROTOCOL: u32 = 1;
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ClientMsg {
-    SetConfig { id: u64, config: EngineConfig },
+    SetConfig {
+        id: u64,
+        config: EngineConfig,
+    },
     Run,
     Pause,
     /// `params.path` è relativo alla cartella delle registrazioni del server.
-    RecordStart { id: u64, params: RecordParams },
-    RecordStop { id: u64 },
+    RecordStart {
+        id: u64,
+        params: RecordParams,
+    },
+    RecordStop {
+        id: u64,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -34,7 +42,9 @@ pub enum ServerMsg {
         source: String,
         status: LinkStatus,
     },
-    Status { status: LinkStatus },
+    Status {
+        status: LinkStatus,
+    },
     /// Risposta a un messaggio con `id`. `error` presente se è fallito. `result`:
     /// SetConfig → null, RecordStart → `RecordingView`, RecordStop → `RecordStopResult`.
     Reply {

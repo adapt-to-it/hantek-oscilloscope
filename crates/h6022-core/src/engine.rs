@@ -1,7 +1,9 @@
 //! Motore: un thread possiede la sorgente, applica il trigger e pubblica i frame.
 
 use std::collections::VecDeque;
-use std::sync::mpsc::{self, Receiver, Sender, SyncSender, TryRecvError, TrySendError};
+use std::sync::mpsc::{
+    self, Receiver, RecvTimeoutError, Sender, SyncSender, TryRecvError, TrySendError,
+};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
@@ -53,6 +55,7 @@ impl Engine {
             shared,
             commands,
             thread: Arc::new(Mutex::new(Some(thread))),
+            driven: false,
         })
     }
 }
@@ -61,7 +64,22 @@ impl Engine {
     /// Handle senza thread di acquisizione: lo pilota l'`EngineDriver` restituito, per
     /// esempio il client di un motore remoto. L'handle si usa come quello di `start`.
     pub fn driven(config: EngineConfig) -> (EngineHandle, EngineDriver) {
-        todo!()
+        let shared = Arc::new(Mutex::new(Shared {
+            config,
+            state: RunState::Stopped,
+            latest: None,
+            subscribers: Vec::new(),
+            stats: EngineStats::default(),
+            closed: false,
+        }));
+        let (commands, inbox) = mpsc::channel();
+        let handle = EngineHandle {
+            shared: Arc::clone(&shared),
+            commands,
+            thread: Arc::new(Mutex::new(None)),
+            driven: true,
+        };
+        (handle, EngineDriver { shared, inbox })
     }
 }
 
@@ -85,22 +103,40 @@ pub struct EngineDriver {
 impl EngineDriver {
     /// Prossimo comando dagli handle; `None` se in `timeout` non arriva niente.
     pub fn recv_timeout(&self, timeout: Duration) -> Option<DriverCommand> {
-        todo!()
+        match self.inbox.recv_timeout(timeout) {
+            Ok(command) => Some(command),
+            Err(RecvTimeoutError::Timeout) => None,
+            Err(RecvTimeoutError::Disconnected) => Some(DriverCommand::Shutdown),
+        }
     }
 
     /// Pubblica un frame agli iscritti e come `latest_frame`, con la sua `sequence`.
     pub fn publish(&self, frame: Frame) {
-        todo!()
+        let frame = Arc::new(frame);
+        let mut shared = lock(&self.shared);
+        shared.latest = Some(Arc::clone(&frame));
+        shared
+            .subscribers
+            .retain(|tx| match tx.try_send(Arc::clone(&frame)) {
+                Ok(()) | Err(TrySendError::Full(_)) => true,
+                Err(TrySendError::Disconnected(_)) => false,
+            });
     }
 
     /// Aggiorna configurazione, stato e contatori letti dagli handle.
     pub fn update(&self, config: EngineConfig, state: RunState, stats: EngineStats) {
-        todo!()
+        let mut shared = lock(&self.shared);
+        shared.config = config;
+        shared.state = state;
+        shared.stats = stats;
     }
 
     /// Chiude il motore: stato `Stopped`, iscritti disconnessi, nuovi iscritti con canale chiuso.
     pub fn close(&self) {
-        todo!()
+        let mut shared = lock(&self.shared);
+        shared.state = RunState::Stopped;
+        shared.closed = true;
+        shared.subscribers.clear();
     }
 }
 
@@ -115,21 +151,14 @@ struct Shared {
     closed: bool,
 }
 
-/// Comandi dal handle al thread.
-enum Command {
-    /// Il thread risponde con l'esito sul canale di risposta.
-    SetConfig(EngineConfig, Sender<CoreResult<()>>),
-    Run,
-    Pause,
-    Shutdown,
-}
-
 /// Controllo del motore, clonabile e condivisibile tra thread.
 #[derive(Clone)]
 pub struct EngineHandle {
     shared: Arc<Mutex<Shared>>,
-    commands: Sender<Command>,
+    commands: Sender<DriverCommand>,
     thread: Arc<Mutex<Option<JoinHandle<()>>>>,
+    /// Vero se l'handle è stato creato con `Engine::driven`: non ha thread da fermare.
+    driven: bool,
 }
 
 impl EngineHandle {
@@ -137,7 +166,7 @@ impl EngineHandle {
     pub fn set_config(&self, config: EngineConfig) -> CoreResult<()> {
         let (reply, answer) = mpsc::channel();
         self.commands
-            .send(Command::SetConfig(config, reply))
+            .send(DriverCommand::SetConfig(config, reply))
             .map_err(|_| CoreError::Stopped)?;
         answer.recv().map_err(|_| CoreError::Stopped)?
     }
@@ -163,12 +192,12 @@ impl EngineHandle {
 
     /// Riarma la modalità Single, o riprende dopo `pause`.
     pub fn run(&self) {
-        let _ = self.commands.send(Command::Run);
+        let _ = self.commands.send(DriverCommand::Run);
     }
 
     /// Ferma la pubblicazione dei frame; l'acquisizione continua.
     pub fn pause(&self) {
-        let _ = self.commands.send(Command::Pause);
+        let _ = self.commands.send(DriverCommand::Pause);
     }
 
     pub fn state(&self) -> RunState {
@@ -181,8 +210,18 @@ impl EngineHandle {
 
     /// Ferma il thread e la sorgente. Le chiamate successive restituiscono `CoreError::Stopped`.
     pub fn shutdown(&self) -> CoreResult<()> {
+        if self.driven {
+            let mut shared = lock(&self.shared);
+            if shared.closed {
+                return Err(CoreError::Stopped);
+            }
+            shared.closed = true;
+            drop(shared);
+            let _ = self.commands.send(DriverCommand::Shutdown);
+            return Ok(());
+        }
         let thread = lock(&self.thread).take().ok_or(CoreError::Stopped)?;
-        let _ = self.commands.send(Command::Shutdown);
+        let _ = self.commands.send(DriverCommand::Shutdown);
         let _ = thread.join();
         Ok(())
     }
@@ -191,7 +230,7 @@ impl EngineHandle {
 /// Thread di acquisizione: possiede la sorgente, il trigger e il buffer.
 struct Worker {
     source: Box<dyn SampleSource>,
-    inbox: Receiver<Command>,
+    inbox: Receiver<DriverCommand>,
     shared: Arc<Mutex<Shared>>,
     config: EngineConfig,
     trigger: Trigger,
@@ -222,7 +261,7 @@ impl Worker {
     fn new(
         source: Box<dyn SampleSource>,
         config: EngineConfig,
-        inbox: Receiver<Command>,
+        inbox: Receiver<DriverCommand>,
         shared: Arc<Mutex<Shared>>,
     ) -> Worker {
         let now = Instant::now();
@@ -276,22 +315,22 @@ impl Worker {
     fn drain_commands(&mut self) -> bool {
         loop {
             match self.inbox.try_recv() {
-                Ok(Command::SetConfig(config, reply)) => {
+                Ok(DriverCommand::SetConfig(config, reply)) => {
                     let _ = reply.send(self.apply_config(config));
                 }
-                Ok(Command::Run) => {
+                Ok(DriverCommand::Run) => {
                     self.paused = false;
                     self.single_done = false;
                     self.pending.clear();
                     self.quiet_since = Instant::now();
                     self.refresh_state();
                 }
-                Ok(Command::Pause) => {
+                Ok(DriverCommand::Pause) => {
                     self.paused = true;
                     self.pending.clear();
                     self.refresh_state();
                 }
-                Ok(Command::Shutdown) | Err(TryRecvError::Disconnected) => return false,
+                Ok(DriverCommand::Shutdown) | Err(TryRecvError::Disconnected) => return false,
                 Err(TryRecvError::Empty) => return true,
             }
         }
@@ -608,4 +647,161 @@ fn hz_of(config: &EngineConfig) -> f64 {
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::mpsc::RecvTimeoutError;
+
+    use h6022_dsp::Waveform;
+    use h6022_usb::{AcquisitionConfig, Coupling, SampleRate, VoltageRange};
+
+    use super::*;
+    use crate::types::{Slope, TriggerConfig, TriggerKind};
+
+    const WAIT: Duration = Duration::from_secs(5);
+
+    fn config(mode: TriggerMode) -> EngineConfig {
+        EngineConfig {
+            acquisition: AcquisitionConfig {
+                sample_rate: SampleRate::nearest(1e6),
+                mode: ChannelMode::Dual,
+                range: [VoltageRange::V5; 2],
+                coupling: [Coupling::Dc; 2],
+            },
+            trigger: TriggerConfig {
+                source: Channel::Ch1,
+                kind: TriggerKind::Edge {
+                    slope: Slope::Rising,
+                },
+                level: 1.5,
+                hysteresis: 0.0,
+                holdoff: 0.0,
+            },
+            mode,
+            record_length: 16,
+            pretrigger: 0.25,
+            probe: [1.0, 1.0],
+        }
+    }
+
+    fn test_frame(sequence: u64) -> Frame {
+        let channel = |samples: Vec<f32>| {
+            ChannelSamples::from(Waveform {
+                samples,
+                sample_rate: 1e6,
+                t0: 0.0,
+            })
+        };
+        Frame {
+            sequence,
+            ch1: channel(vec![0.0, 1.5, 3.0]),
+            ch2: None,
+            triggered: true,
+            trigger_sample: Some(1),
+            config: config(TriggerMode::Normal),
+        }
+    }
+
+    #[test]
+    fn set_config_reaches_driver_and_reply_returns_to_caller() {
+        let (handle, driver) = Engine::driven(config(TriggerMode::Normal));
+        let sent = config(TriggerMode::Roll);
+        let caller = handle.clone();
+        let call = thread::spawn(move || caller.set_config(sent));
+
+        match driver.recv_timeout(WAIT) {
+            Some(DriverCommand::SetConfig(config, reply)) => {
+                assert_eq!(config, sent);
+                reply
+                    .send(Err(CoreError::InvalidConfig("prova".into())))
+                    .unwrap();
+            }
+            other => panic!("comando inatteso: {other:?}"),
+        }
+        assert!(matches!(
+            call.join().unwrap(),
+            Err(CoreError::InvalidConfig(_))
+        ));
+    }
+
+    #[test]
+    fn subscriber_receives_published_frame_and_latest_frame_returns_it() {
+        let (handle, driver) = Engine::driven(config(TriggerMode::Normal));
+        let rx = handle.subscribe();
+        let frame = test_frame(7);
+
+        driver.publish(frame.clone());
+
+        let got = rx.recv_timeout(WAIT).expect("frame pubblicato");
+        assert_eq!(*got, frame);
+        assert_eq!(got.sequence, 7);
+        assert_eq!(handle.latest_frame().as_deref(), Some(&frame));
+        assert_eq!(handle.stats().frames, 0);
+    }
+
+    #[test]
+    fn update_is_visible_via_config_state_and_stats() {
+        let (handle, driver) = Engine::driven(config(TriggerMode::Normal));
+        assert_eq!(handle.state(), RunState::Stopped);
+
+        let new = config(TriggerMode::Roll);
+        let stats = EngineStats {
+            frames: 3,
+            samples: 48,
+            ..EngineStats::default()
+        };
+        driver.update(new, RunState::Running, stats);
+
+        assert_eq!(handle.config(), new);
+        assert_eq!(handle.state(), RunState::Running);
+        assert_eq!(handle.stats(), stats);
+    }
+
+    #[test]
+    fn close_disconnects_subscribers() {
+        let (handle, driver) = Engine::driven(config(TriggerMode::Normal));
+        let rx = handle.subscribe();
+
+        driver.close();
+
+        assert!(matches!(
+            rx.recv_timeout(WAIT),
+            Err(RecvTimeoutError::Disconnected)
+        ));
+        assert_eq!(handle.state(), RunState::Stopped);
+        let late = handle.subscribe();
+        assert!(matches!(
+            late.recv_timeout(WAIT),
+            Err(RecvTimeoutError::Disconnected)
+        ));
+    }
+
+    #[test]
+    fn shutdown_sends_once_then_fails_with_stopped() {
+        let (handle, driver) = Engine::driven(config(TriggerMode::Normal));
+
+        assert!(handle.shutdown().is_ok());
+        assert!(matches!(handle.shutdown(), Err(CoreError::Stopped)));
+
+        assert!(matches!(
+            driver.recv_timeout(WAIT),
+            Some(DriverCommand::Shutdown)
+        ));
+        assert!(driver.recv_timeout(Duration::from_millis(10)).is_none());
+    }
+
+    #[test]
+    fn dropping_all_handles_yields_shutdown() {
+        let (handle, driver) = Engine::driven(config(TriggerMode::Normal));
+        let copy = handle.clone();
+        drop(handle);
+        assert!(driver.recv_timeout(Duration::from_millis(10)).is_none());
+
+        drop(copy);
+        assert!(matches!(
+            driver.recv_timeout(WAIT),
+            Some(DriverCommand::Shutdown)
+        ));
+    }
 }

@@ -14,6 +14,8 @@ function status(over: Partial<Status> = {}): Status {
     recordLength: 4096,
     server: 'MCP http://127.0.0.1:7878',
     recording: null,
+    remote: null,
+    download: null,
     ...over,
   }
 }

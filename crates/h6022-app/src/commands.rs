@@ -1,15 +1,19 @@
 //! Comandi invocati dal frontend.
 
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::sync::atomic::Ordering;
 use std::sync::mpsc::RecvTimeoutError;
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
-use tauri::State;
 use tauri::ipc::{Channel, InvokeResponseBody};
+use tauri::{AppHandle, Manager, State};
 
-use h6022_core::{RunState, TriggerMode};
+use h6022_core::hardware::HardwareSource;
+use h6022_core::sim::SimulatedSource;
+use h6022_core::{Engine, EngineConfig, RunState, TriggerMode};
 use h6022_view::acquisition::AcquisitionSettings;
 use h6022_view::analysis::{SpectrumView, WindowName, XyView, spectrum_view, xy_view};
 use h6022_view::measures::{MeasureSnapshot, snapshot};
@@ -20,9 +24,11 @@ use h6022_view::trace::encode_display;
 use h6022_server::api::{RecordParams, RecordSummaryView, RecordingView};
 use h6022_server::api_decode::{ExportParams, ExportView};
 use h6022_server::decode_tools::export_view;
+use h6022_server::link_proto::{RecordStopResult, RemoteRecording};
 use h6022_server::tools::{begin_recording, record_summary_view, recording_view};
 
-use crate::state::{AppState, current_view};
+use crate::remote::{self, RemoteTarget};
+use crate::state::{AppState, DownloadStatus, current_view, detach, install};
 
 /// Intervallo minimo tra due frame inviati al display (circa 60 al secondo).
 pub const DISPLAY_INTERVAL_MS: u64 = 16;
@@ -30,9 +36,9 @@ pub const DISPLAY_INTERVAL_MS: u64 = 16;
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Status {
-    /// "hardware" o "simulator".
-    pub source: &'static str,
-    /// Versione del firmware, per esempio 0x0210; `None` con il simulatore.
+    /// "hardware", "simulator", "remote" o "none".
+    pub source: String,
+    /// Versione del firmware, per esempio 0x0210; `None` con il simulatore e da remoto.
     pub firmware: Option<u16>,
     /// "running", "armed" o "stopped".
     pub run_state: &'static str,
@@ -43,18 +49,63 @@ pub struct Status {
     pub sample_rate_measured_hz: f64,
     pub record_length: usize,
     pub server: String,
-    /// Registrazione in corso o finita per limite, avviata dall'app o da un agente MCP.
+    /// Registrazione in corso o finita per limite, avviata dall'app o da un agente MCP. Da remoto
+    /// è quella del server.
     pub recording: Option<RecordingView>,
+    /// Collegamento al server remoto; `None` fuori dalla modalità remota.
+    pub remote: Option<RemoteStatus>,
+    /// Scaricamento di una registrazione dal server remoto, in corso o ultimo.
+    pub download: Option<DownloadStatus>,
+}
+
+/// Stato del collegamento al server remoto.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RemoteStatus {
+    pub host: String,
+    pub port: u16,
+    /// Falso mentre il client si riconnette.
+    pub connected: bool,
+    /// "hardware" o "simulator" sul server.
+    pub source: String,
+    pub quota_used: Option<u64>,
+    pub quota_total: Option<u64>,
 }
 
 #[tauri::command]
 pub fn status(state: State<'_, AppState>) -> Status {
-    let config = state.engine.config();
-    let stats = state.engine.stats();
+    let engine = state.engine();
+    let config = engine.config();
+    let stats = engine.stats();
+    let (remote, recording) = match state.link.lock().unwrap().as_ref() {
+        Some(link) => {
+            let link_state = link.state();
+            let target = link.target();
+            let remote = RemoteStatus {
+                host: target.host.clone(),
+                port: target.port,
+                connected: link_state.connected,
+                source: link_state.source.clone(),
+                quota_used: link_state.quota.map(|q| q.used_bytes),
+                quota_total: link_state.quota.map(|q| q.total_bytes),
+            };
+            (Some(remote), link_state.recording.clone())
+        }
+        // `running` diventa false quando scatta un limite: il file resta aperto fino allo stop.
+        None => (
+            None,
+            state
+                .recorder
+                .lock()
+                .unwrap()
+                .as_ref()
+                .map(|r| recording_view(r.status())),
+        ),
+    };
     Status {
-        source: state.source,
-        firmware: state.firmware,
-        run_state: match state.engine.state() {
+        source: state.source.lock().unwrap().clone(),
+        firmware: *state.firmware.lock().unwrap(),
+        run_state: match engine.state() {
             RunState::Running => "running",
             RunState::Armed => "armed",
             RunState::Stopped => "stopped",
@@ -70,28 +121,26 @@ pub fn status(state: State<'_, AppState>) -> Status {
         sample_rate_measured_hz: stats.sample_rate_measured,
         record_length: config.record_length,
         server: state.server_status.lock().unwrap().clone(),
-        // `running` diventa false quando scatta un limite: il file resta aperto fino allo stop.
-        recording: state
-            .recorder
-            .lock()
-            .unwrap()
-            .as_ref()
-            .map(|r| recording_view(r.status())),
+        recording,
+        remote,
+        download: state.download.lock().unwrap().clone(),
     }
 }
 
 #[tauri::command]
 pub fn get_view(state: State<'_, AppState>) -> ViewSettings {
-    current_view(&state.view, &state.engine)
+    let engine = state.engine();
+    current_view(&state.view, &engine)
 }
 
 /// Applica la vista alla configurazione del motore. Se il motore la rifiuta, la vista resta quella di prima.
 #[tauri::command]
 pub fn set_view(state: State<'_, AppState>, view: ViewSettings) -> Result<(), String> {
-    let previous = current_view(&state.view, &state.engine);
-    let mut config = state.engine.config();
+    let engine = state.engine();
+    let previous = current_view(&state.view, &engine);
+    let mut config = engine.config();
     view.apply_changes(&previous, &mut config);
-    state.engine.set_config(config).map_err(|e| e.to_string())?;
+    engine.set_config(config).map_err(|e| e.to_string())?;
     *state.view.lock().unwrap() = view;
     Ok(())
 }
@@ -99,28 +148,29 @@ pub fn set_view(state: State<'_, AppState>, view: ViewSettings) -> Result<(), St
 /// `command`: "run", "stop" o "single".
 #[tauri::command]
 pub fn run_command(state: State<'_, AppState>, command: String) -> Result<(), String> {
+    let engine = state.engine();
     let mut previous = state.previous_mode.lock().unwrap();
     match command.as_str() {
         "run" => {
             // Il modo salvato vale solo se nessuno, per esempio un agente MCP, ha lasciato Single.
-            let mut config = state.engine.config();
+            let mut config = engine.config();
             if let Some(mode) = previous.take()
                 && config.mode == TriggerMode::Single
             {
                 config.mode = mode;
-                state.engine.set_config(config).map_err(|e| e.to_string())?;
+                engine.set_config(config).map_err(|e| e.to_string())?;
             }
-            state.engine.run();
+            engine.run();
         }
-        "stop" => state.engine.pause(),
+        "stop" => engine.pause(),
         "single" => {
-            let mut config = state.engine.config();
+            let mut config = engine.config();
             if config.mode != TriggerMode::Single {
                 *previous = Some(config.mode);
             }
             config.mode = TriggerMode::Single;
-            state.engine.set_config(config).map_err(|e| e.to_string())?;
-            state.engine.run();
+            engine.set_config(config).map_err(|e| e.to_string())?;
+            engine.run();
         }
         other => return Err(format!("comando sconosciuto: {other}")),
     }
@@ -133,24 +183,30 @@ pub fn set_columns(state: State<'_, AppState>, columns: usize) {
 }
 
 /// Avvia un thread che invia a `channel` ogni frame codificato con `h6022_view::trace::encode_display`.
+/// Se il motore viene sostituito, il thread segue quello nuovo; si ferma solo con una generazione più recente.
 #[tauri::command]
 pub fn subscribe_display(state: State<'_, AppState>, channel: Channel<InvokeResponseBody>) {
     let generation = state.display_generation.fetch_add(1, Ordering::SeqCst) + 1;
     let current = state.display_generation.clone();
-    let frames = state.engine.subscribe();
+    let slot = state.engine.clone();
+    let mut frames = slot.lock().unwrap().subscribe();
     let view = state.view.clone();
-    let engine = state.engine.clone();
     let tools = state.tools.clone();
     let columns = state.columns.clone();
     thread::spawn(move || {
         let interval = Duration::from_millis(DISPLAY_INTERVAL_MS);
         let mut last = Instant::now() - interval;
         while current.load(Ordering::SeqCst) == generation {
-            // Il timeout serve a ricontrollare la generazione; un canale chiuso vuol dire motore fermo.
+            // Il timeout serve a ricontrollare la generazione; un canale chiuso vuol dire motore sostituito o fermo.
             let mut frame = match frames.recv_timeout(Duration::from_millis(200)) {
                 Ok(frame) => frame,
                 Err(RecvTimeoutError::Timeout) => continue,
-                Err(RecvTimeoutError::Disconnected) => break,
+                Err(RecvTimeoutError::Disconnected) => {
+                    // Pausa per non girare a vuoto se il motore è fermo e non ne arriva uno nuovo.
+                    thread::sleep(Duration::from_millis(50));
+                    frames = slot.lock().unwrap().subscribe();
+                    continue;
+                }
             };
             // Solo il frame più recente.
             while let Ok(newer) = frames.try_recv() {
@@ -161,6 +217,7 @@ pub fn subscribe_display(state: State<'_, AppState>, channel: Channel<InvokeResp
                 thread::sleep(wait);
             }
             last = Instant::now();
+            let engine = slot.lock().unwrap().clone();
             let settings = current_view(&view, &engine);
             let enabled = [settings.channels[0].enabled, settings.channels[1].enabled];
             let tool = *tools.lock().unwrap();
@@ -177,19 +234,20 @@ pub fn subscribe_display(state: State<'_, AppState>, channel: Channel<InvokeResp
 
 #[tauri::command]
 pub fn get_trigger_level(state: State<'_, AppState>) -> f32 {
-    state.engine.config().trigger.level
+    state.engine().config().trigger.level
 }
 
 #[tauri::command]
 pub fn set_trigger_level(state: State<'_, AppState>, volts: f32) -> Result<(), String> {
-    let mut config = state.engine.config();
+    let engine = state.engine();
+    let mut config = engine.config();
     config.trigger.level = volts;
-    state.engine.set_config(config).map_err(|e| e.to_string())
+    engine.set_config(config).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
 pub fn get_acquisition(state: State<'_, AppState>) -> AcquisitionSettings {
-    AcquisitionSettings::from_config(&state.engine.config())
+    AcquisitionSettings::from_config(&state.engine().config())
 }
 
 /// Applica trigger, sonde, accoppiamento e pretrigger. Se il motore li rifiuta, resta la configurazione di prima.
@@ -198,24 +256,26 @@ pub fn set_acquisition(
     state: State<'_, AppState>,
     settings: AcquisitionSettings,
 ) -> Result<(), String> {
-    let mut config = state.engine.config();
+    let engine = state.engine();
+    let mut config = engine.config();
     let probe = config.probe;
     settings.apply(&mut config)?;
     // La sonda cambia la portata necessaria: la vista la ricalcola, solo sui canali toccati.
-    let view = current_view(&state.view, &state.engine);
+    let view = current_view(&state.view, &engine);
     for (ch, before) in probe.into_iter().enumerate() {
         if config.probe[ch] != before {
             view.apply_range(ch, &mut config);
         }
     }
-    state.engine.set_config(config).map_err(|e| e.to_string())
+    engine.set_config(config).map_err(|e| e.to_string())
 }
 
 /// Misure del frame più recente; `None` se non è ancora arrivato un frame.
 #[tauri::command(async)]
 pub fn measurements(state: State<'_, AppState>) -> Option<MeasureSnapshot> {
-    let frame = state.engine.latest_frame()?;
-    let view = current_view(&state.view, &state.engine);
+    let engine = state.engine();
+    let frame = engine.latest_frame()?;
+    let view = current_view(&state.view, &engine);
     let enabled = [view.channels[0].enabled, view.channels[1].enabled];
     if let Some((on, cached)) = &state.analysis.lock().unwrap().measures
         && *on == enabled
@@ -235,8 +295,9 @@ pub const XY_POINTS: usize = 4096;
 
 #[tauri::command(async)]
 pub fn spectrum(state: State<'_, AppState>, window: WindowName) -> Option<SpectrumView> {
-    let frame = state.engine.latest_frame()?;
-    let view = current_view(&state.view, &state.engine);
+    let engine = state.engine();
+    let frame = engine.latest_frame()?;
+    let view = current_view(&state.view, &engine);
     let enabled = [view.channels[0].enabled, view.channels[1].enabled];
     if let Some((on, win, cached)) = &state.analysis.lock().unwrap().spectrum
         && *on == enabled
@@ -252,7 +313,7 @@ pub fn spectrum(state: State<'_, AppState>, window: WindowName) -> Option<Spectr
 
 #[tauri::command(async)]
 pub fn xy(state: State<'_, AppState>) -> Option<XyView> {
-    let frame = state.engine.latest_frame()?;
+    let frame = state.engine().latest_frame()?;
     Some(xy_view(&frame, XY_POINTS))
 }
 
@@ -271,7 +332,7 @@ pub fn decode(
     state: State<'_, AppState>,
     params: h6022_server::api_decode::DecodeParams,
 ) -> Result<Option<h6022_server::api_decode::DecodeView>, String> {
-    let Some(frame) = state.engine.latest_frame() else {
+    let Some(frame) = state.engine().latest_frame() else {
         return Ok(None);
     };
     h6022_server::decode_tools::decode_view(&frame, params)
@@ -280,19 +341,52 @@ pub fn decode(
 }
 
 /// Avvia una registrazione con i parametri dello strumento MCP `start_recording`.
+/// Da remoto la registrazione va sul server; il file arriva qui al termine di `stop_recording`.
 /// Una registrazione già finita per limite viene chiusa prima; una ancora attiva dà errore.
 #[tauri::command(async)]
 pub fn start_recording(
+    app: AppHandle,
     state: State<'_, AppState>,
     params: RecordParams,
 ) -> Result<RecordingView, String> {
+    if let Some(link) = state.link.lock().unwrap().as_ref() {
+        let dest = local_destination(&app, &params.path)?;
+        let millis = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_millis())
+            .unwrap_or(0);
+        let remote_params = RecordParams {
+            path: remote_name(&params.path, millis),
+            format: params.format,
+            max_frames: params.max_frames,
+            max_seconds: params.max_seconds,
+        };
+        let view = link.record_start(remote_params)?;
+        *state.pending_download.lock().unwrap() = Some(dest);
+        return Ok(view);
+    }
+    let engine = state.engine();
     let mut slot = state.recorder.lock().unwrap();
-    begin_recording(&mut slot, &state.engine, params, None).map_err(|e| e.message.to_string())
+    begin_recording(&mut slot, &engine, params, None).map_err(|e| e.message.to_string())
 }
 
-/// Ferma la registrazione e restituisce il riepilogo.
+/// Ferma la registrazione e restituisce il riepilogo. Da remoto il file scende in locale in background.
 #[tauri::command(async)]
-pub fn stop_recording(state: State<'_, AppState>) -> Result<RecordSummaryView, String> {
+pub fn stop_recording(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<RecordSummaryView, String> {
+    let remote_stop = {
+        let link = state.link.lock().unwrap();
+
+        match link.as_ref() {
+            Some(link) => Some((link.target().clone(), link.record_stop()?)),
+            None => None,
+        }
+    };
+    if let Some((target, stop)) = remote_stop {
+        return finish_remote_recording(&app, &state, target, stop);
+    }
     let recorder = state
         .recorder
         .lock()
@@ -305,6 +399,55 @@ pub fn stop_recording(state: State<'_, AppState>) -> Result<RecordSummaryView, S
         .map_err(|e| e.to_string())
 }
 
+/// Scarica in background la registrazione finita sul server, poi cancella la copia sul server se
+/// `keep_copy` è falso. Lo stato del download è in `AppState::download`.
+fn finish_remote_recording(
+    app: &AppHandle,
+    state: &AppState,
+    target: RemoteTarget,
+    stop: RecordStopResult,
+) -> Result<RecordSummaryView, String> {
+    let pending = state.pending_download.lock().unwrap().take();
+    let dest = match pending {
+        Some(dest) => dest,
+        None => download_dir(app)?.join(&stop.name),
+    };
+    let keep = *state.keep_copy.lock().unwrap();
+    let RecordStopResult {
+        summary,
+        name,
+        bytes,
+        sha256,
+    } = stop;
+    let download = state.download.clone();
+    set_download(&download, &name, 0, bytes, None);
+    thread::spawn(move || {
+        let slot = download.clone();
+        let progress_name = name.clone();
+        let progress = move |done: u64, total: u64| {
+            set_download(&slot, &progress_name, done, total, None);
+        };
+        let outcome = remote::download(&target, &name, &dest, Some(sha256.as_str()), &progress)
+            .and_then(|_| {
+                if keep {
+                    Ok(())
+                } else {
+                    remote::delete_recording(&target, &name)
+                }
+            });
+        match outcome {
+            Ok(()) => set_download(&download, &name, bytes, bytes, None),
+            Err(e) => {
+                let mut guard = download.lock().unwrap();
+                if let Some(status) = guard.as_mut() {
+                    status.error = Some(e);
+                }
+            }
+        }
+    });
+    Ok(summary)
+}
+
 /// Esporta il frame più recente in vcd o sr con i parametri dello strumento MCP `export_logic`.
 #[tauri::command(async)]
 pub fn export_logic(
@@ -312,7 +455,7 @@ pub fn export_logic(
     params: ExportParams,
 ) -> Result<ExportView, String> {
     let frame = state
-        .engine
+        .engine()
         .latest_frame()
         .ok_or("nessun frame da esportare")?;
     export_view(&frame, params, None).map_err(|e| e.message.to_string())
@@ -337,7 +480,7 @@ pub fn classify(
     state: State<'_, AppState>,
     channel: u8,
 ) -> Result<Option<h6022_server::api_decode::ClassificationView>, String> {
-    let Some(frame) = state.engine.latest_frame() else {
+    let Some(frame) = state.engine().latest_frame() else {
         return Ok(None);
     };
     let wave = match channel {
@@ -362,4 +505,204 @@ pub fn save_png(png: Vec<u8>) -> Result<String, String> {
     let path = dir.join(format!("h6022-display-{secs}.png"));
     std::fs::write(&path, &png).map_err(|e| e.to_string())?;
     Ok(path.display().to_string())
+}
+
+/// Sostituisce il motore con il simulatore. Se non parte, resta il motore senza sorgente.
+#[tauri::command(async)]
+pub fn use_simulator(state: State<'_, AppState>) -> Result<(), String> {
+    let config = state.engine().config();
+    detach(&state);
+    match Engine::start(Box::new(SimulatedSource::bench_default()), config) {
+        Ok(engine) => {
+            install(&state, engine, None, None, "simulator", None);
+            Ok(())
+        }
+        Err(e) => {
+            install_idle(&state, config);
+            Err(e.to_string())
+        }
+    }
+}
+
+/// Riprova ad aprire il dispositivo. Se non risponde, lo stato resta com'è e torna l'errore.
+#[tauri::command(async)]
+pub fn retry_device(state: State<'_, AppState>) -> Result<(), String> {
+    let source = HardwareSource::open().map_err(|e| e.to_string())?;
+    let firmware = source.firmware_version();
+    let config = state.engine().config();
+    detach(&state);
+    match Engine::start(Box::new(source), config) {
+        Ok(engine) => {
+            install(&state, engine, None, None, "hardware", Some(firmware));
+            Ok(())
+        }
+        Err(e) => {
+            install_idle(&state, config);
+            Err(e.to_string())
+        }
+    }
+}
+
+/// Collega il server remoto e ne usa il motore. Se il collegamento fallisce, lo stato non cambia.
+#[tauri::command(async)]
+pub fn connect_remote(
+    state: State<'_, AppState>,
+    host: String,
+    port: u16,
+    token: Option<String>,
+    keep_copy: bool,
+) -> Result<(), String> {
+    let target = RemoteTarget {
+        host,
+        port,
+        token: token.filter(|t| !t.is_empty()),
+    };
+    let link = remote::connect(&target)?;
+    let engine = link.engine();
+    detach(&state);
+    *state.keep_copy.lock().unwrap() = keep_copy;
+    install(&state, engine, None, Some(link), "remote", None);
+    Ok(())
+}
+
+/// Chiude il collegamento remoto: resta il motore senza sorgente.
+#[tauri::command(async)]
+pub fn disconnect_remote(state: State<'_, AppState>) -> Result<(), String> {
+    let config = state.engine().config();
+    detach(&state);
+    install_idle(&state, config);
+    Ok(())
+}
+
+/// Elenco delle registrazioni sul server remoto.
+#[tauri::command(async)]
+pub fn remote_recordings(state: State<'_, AppState>) -> Result<Vec<RemoteRecording>, String> {
+    let target = remote_target(&state)?;
+    remote::list_recordings(&target)
+}
+
+/// Scarica una registrazione del server nella cartella Download e ne restituisce il percorso.
+#[tauri::command(async)]
+pub fn download_recording(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    name: String,
+) -> Result<String, String> {
+    let target = remote_target(&state)?;
+    let dest = download_dir(&app)?.join(&name);
+    remote::download(&target, &name, &dest, None, &|_, _| {})?;
+    Ok(dest.display().to_string())
+}
+
+/// Cancella una registrazione sul server remoto.
+#[tauri::command(async)]
+pub fn delete_recording(state: State<'_, AppState>, name: String) -> Result<(), String> {
+    let target = remote_target(&state)?;
+    remote::delete_recording(&target, &name)
+}
+
+/// Motore senza sorgente con la configurazione data: non pubblica frame.
+fn install_idle(state: &AppState, config: EngineConfig) {
+    let (engine, driver) = Engine::driven(config);
+    install(state, engine, Some(driver), None, "none", None);
+}
+
+fn remote_target(state: &AppState) -> Result<RemoteTarget, String> {
+    let link = state.link.lock().unwrap();
+    let target = link
+        .as_ref()
+        .map(|l| l.target().clone())
+        .ok_or_else(|| "nessun server remoto collegato".to_string())?;
+    Ok(target)
+}
+
+fn download_dir(app: &AppHandle) -> Result<PathBuf, String> {
+    app.path().download_dir().map_err(|e| e.to_string())
+}
+
+/// Cartella locale dove arriva la registrazione: il percorso scelto, relativo alla cartella Download.
+fn local_destination(app: &AppHandle, path: &str) -> Result<PathBuf, String> {
+    let path = Path::new(path);
+    if path.file_name().is_none() {
+        return Err("percorso della registrazione non valido".to_string());
+    }
+    if path.is_absolute() {
+        return Ok(path.to_path_buf());
+    }
+    Ok(download_dir(app)?.join(path))
+}
+
+/// Nome sul server per una registrazione dell'app: millisecondi Unix ed estensione del file scelto.
+fn remote_name(path: &str, millis: u128) -> String {
+    let ext = Path::new(path)
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("csv");
+    format!("app-{millis}.{ext}")
+}
+
+fn set_download(
+    slot: &Mutex<Option<DownloadStatus>>,
+    name: &str,
+    done: u64,
+    total: u64,
+    error: Option<String>,
+) {
+    *slot.lock().unwrap() = Some(DownloadStatus {
+        name: name.to_string(),
+        done,
+        total,
+        error,
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn status(source: &str, remote: Option<RemoteStatus>) -> Status {
+        Status {
+            source: source.to_string(),
+            firmware: None,
+            run_state: "stopped",
+            trigger_mode: "auto",
+            frames: 0,
+            sample_rate_hz: 0.0,
+            sample_rate_measured_hz: 0.0,
+            record_length: 0,
+            server: String::new(),
+            recording: None,
+            remote,
+            download: None,
+        }
+    }
+
+    #[test]
+    fn status_senza_sorgente_ha_remote_nullo() {
+        let json = serde_json::to_value(status("none", None)).unwrap();
+        assert_eq!(json["source"], "none");
+        assert!(json["remote"].is_null());
+        assert!(json["download"].is_null());
+        assert!(json.get("sampleRateHz").is_some());
+        assert!(json.get("sample_rate_hz").is_none());
+    }
+
+    #[test]
+    fn status_remoto_ha_chiavi_camel_case() {
+        let remote = RemoteStatus {
+            host: "192.168.1.20".to_string(),
+            port: 6022,
+            connected: true,
+            source: "hardware".to_string(),
+            quota_used: Some(1024),
+            quota_total: None,
+        };
+        let json = serde_json::to_value(status("remote", Some(remote))).unwrap();
+        assert_eq!(json["source"], "remote");
+        assert_eq!(json["remote"]["host"], "192.168.1.20");
+        assert_eq!(json["remote"]["connected"], true);
+        assert_eq!(json["remote"]["quotaUsed"], 1024);
+        assert!(json["remote"]["quotaTotal"].is_null());
+        assert!(json["remote"].get("quota_used").is_none());
+    }
 }

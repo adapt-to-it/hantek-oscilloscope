@@ -16,7 +16,8 @@ export interface ViewSettings {
 }
 
 export interface Status {
-  source: 'hardware' | 'simulator'
+  /** `none`: nessun dispositivo; `remote`: 6022BE collegato in rete (vedi `remote`). */
+  source: 'hardware' | 'simulator' | 'remote' | 'none'
   /** Versione del firmware (es. 0x0210); null con il simulatore. */
   firmware: number | null
   runState: 'running' | 'armed' | 'stopped'
@@ -28,6 +29,29 @@ export interface Status {
   server: string
   /** Registrazione in corso o finita per limite, avviata dall'app o da un agente MCP. */
   recording: RecordingView | null
+  /** Collegamento remoto; null se la sorgente non è remota. */
+  remote: RemoteStatus | null
+  /** Scaricamento di una registrazione remota in corso o l'ultimo; null se non ce ne sono. */
+  download: { name: string; done: number; total: number; error: string | null } | null
+}
+
+/** Stato del collegamento remoto, dal backend. */
+export interface RemoteStatus {
+  host: string
+  port: number
+  connected: boolean
+  /** Sorgente riportata dal server remoto. */
+  source: string
+  quotaUsed: number | null
+  quotaTotal: number | null
+}
+
+/** Registrazione salvata sul dispositivo remoto. */
+export interface RemoteRecording {
+  name: string
+  bytes: number
+  /** Data di modifica in secondi Unix. */
+  modified: number
 }
 
 /** Un frame del display, decodificato dal formato binario di crates/h6022-view/src/trace.rs. */
