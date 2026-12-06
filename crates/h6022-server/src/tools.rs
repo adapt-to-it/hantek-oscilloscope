@@ -1,10 +1,12 @@
 //! Strumenti MCP. Ogni strumento è un metodo di `H6022Mcp` che lavora sullo stato condiviso.
 
+use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::mpsc::Receiver;
 use std::sync::{Arc, MutexGuard};
 use std::time::{Duration, Instant};
 
+use axum::http::request::Parts;
 use h6022_core::{
     EngineConfig, EngineHandle, Frame, LogicCond, LogicOp, RunState, Slope, TriggerKind,
     TriggerMode,
@@ -17,6 +19,7 @@ use h6022_record::{Format, RecordLimit, RecordStatus, RecordSummary, Recorder};
 use h6022_usb::{AcquisitionConfig, Channel, ChannelMode, Coupling, SampleRate, VoltageRange};
 use rmcp::handler::server::router::tool::ToolRouter;
 use rmcp::handler::server::wrapper::Parameters;
+use rmcp::model::Extensions;
 use rmcp::{ErrorData, Json, ServerHandler, tool, tool_handler, tool_router};
 
 use crate::AppState;
@@ -54,8 +57,8 @@ impl H6022Mcp {
     #[tool(
         description = "Restituisce stato, contatori, configurazione e registrazione del dispositivo."
     )]
-    pub async fn device_status(&self) -> Result<Json<StatusView>, ErrorData> {
-        Ok(Json(self.status()?))
+    pub async fn device_status(&self, ext: Extensions) -> Result<Json<StatusView>, ErrorData> {
+        Ok(Json(self.status(&ext)?))
     }
 
     #[tool(description = "Restituisce la configurazione corrente del motore.")]
@@ -165,17 +168,17 @@ impl H6022Mcp {
     }
 
     #[tool(description = "Avvia l'acquisizione e restituisce lo stato del dispositivo.")]
-    pub async fn run(&self) -> Result<Json<StatusView>, ErrorData> {
+    pub async fn run(&self, ext: Extensions) -> Result<Json<StatusView>, ErrorData> {
         self.state.engine.run();
-        Ok(Json(self.status()?))
+        Ok(Json(self.status(&ext)?))
     }
 
     #[tool(
         description = "Ferma la pubblicazione dei frame e restituisce lo stato del dispositivo."
     )]
-    pub async fn stop(&self) -> Result<Json<StatusView>, ErrorData> {
+    pub async fn stop(&self, ext: Extensions) -> Result<Json<StatusView>, ErrorData> {
         self.state.engine.pause();
-        Ok(Json(self.status()?))
+        Ok(Json(self.status(&ext)?))
     }
 
     #[tool(
@@ -367,7 +370,9 @@ impl H6022Mcp {
 }
 
 impl H6022Mcp {
-    fn status(&self) -> Result<StatusView, ErrorData> {
+    /// `ext` porta la richiesta HTTP: serve a comporre `websocket_url` con l'indirizzo che il
+    /// client ha usato, perché in modalità LAN il server ascolta su 0.0.0.0.
+    fn status(&self, ext: &Extensions) -> Result<StatusView, ErrorData> {
         let engine = &self.state.engine;
         let stats = engine.stats();
         let state = match engine.state() {
@@ -398,7 +403,7 @@ impl H6022Mcp {
             warning,
             config: config_view(&engine.config()),
             recording,
-            websocket_url: format!("ws://{}/ws", self.state.addr),
+            websocket_url: websocket_url(self.state.addr, ext),
         })
     }
 
@@ -431,6 +436,17 @@ impl H6022Mcp {
         }
         Ok(())
     }
+}
+
+/// URL del WebSocket per il client: l'`Host` della richiesta, se c'è (il server l'ha già
+/// validato), altrimenti l'indirizzo di ascolto.
+fn websocket_url(addr: SocketAddr, ext: &Extensions) -> String {
+    let host = ext
+        .get::<Parts>()
+        .and_then(|parts| parts.headers.get(axum::http::header::HOST))
+        .and_then(|h| h.to_str().ok())
+        .map_or_else(|| addr.to_string(), str::to_owned);
+    format!("ws://{host}/ws")
 }
 
 #[tool_handler(router = self.tool_router)]
@@ -1101,6 +1117,23 @@ mod tests {
             .build()
             .unwrap()
             .block_on(future)
+    }
+
+    #[test]
+    fn websocket_url_usa_l_host_della_richiesta() {
+        let addr = SocketAddr::from(([0, 0, 0, 0], 6022));
+        assert_eq!(
+            websocket_url(addr, &Extensions::new()),
+            "ws://0.0.0.0:6022/ws"
+        );
+        let (parts, ()) = axum::http::Request::builder()
+            .header("host", "192.168.1.49:6022")
+            .body(())
+            .unwrap()
+            .into_parts();
+        let mut ext = Extensions::new();
+        ext.insert(parts);
+        assert_eq!(websocket_url(addr, &ext), "ws://192.168.1.49:6022/ws");
     }
 
     #[test]
