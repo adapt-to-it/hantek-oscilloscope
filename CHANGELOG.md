@@ -3,7 +3,7 @@
 Changes in each release of Hantek Oscilloscope. The installers are on the
 [Releases](https://github.com/adapt-to-it/hantek-oscilloscope/releases) page.
 
-## Unreleased
+## 0.2.8
 
 ### Added
 - Remote device in the desktop app: **Connect remote…** links the app to an `h6022 serve --lan`
