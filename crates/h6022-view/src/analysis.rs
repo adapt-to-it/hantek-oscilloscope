@@ -63,15 +63,19 @@ pub fn spectrum_view(
 ) -> SpectrumView {
     let window = window_of(window);
     let waves = [
-        enabled[0].then_some(&frame.ch1),
-        if enabled[1] { frame.ch2.as_ref() } else { None },
+        enabled[0].then_some(frame.ch1.volts()),
+        if enabled[1] {
+            frame.ch2.as_ref().map(|c| c.volts())
+        } else {
+            None
+        },
     ];
     let mut channels: [Option<ChannelSpectrum>; 2] = [None, None];
     // Passo dei bin e Nyquist sono quelli del primo canale attivo.
     let mut bin_hz = None;
     for (i, wave) in waves.into_iter().enumerate() {
         let Some(wave) = wave else { continue };
-        let full = spectrum(wave, window);
+        let full = spectrum(&wave, window);
         let (group, dbv) = reduce_dbv(&full.dbv(), max_bins);
         bin_hz.get_or_insert(full.bin_hz * group as f64);
         let peaks: Vec<PeakView> = full
@@ -92,30 +96,30 @@ pub fn spectrum_view(
     SpectrumView {
         sequence: frame.sequence,
         bin_hz: bin_hz.unwrap_or(0.0),
-        nyquist_hz: frame.ch1.sample_rate / 2.0,
+        nyquist_hz: frame.ch1.sample_rate() / 2.0,
         channels,
     }
 }
 
 /// Coppie (CH1, CH2) del frame, al massimo `max_points` prese a passo costante.
 pub fn xy_view(frame: &Frame, max_points: usize) -> XyView {
-    let Some(ch2) = frame.ch2.as_ref() else {
+    let Some(ch2) = &frame.ch2 else {
         return XyView {
             sequence: frame.sequence,
             x: Vec::new(),
             y: Vec::new(),
         };
     };
-    let len = frame.ch1.samples.len().min(ch2.samples.len());
+    // Converte solo i punti scelti, non i due canali interi.
+    let len = frame.ch1.len().min(ch2.len());
     let step = len.div_ceil(max_points.max(1)).max(1);
     XyView {
         sequence: frame.sequence,
-        x: frame.ch1.samples[..len]
-            .iter()
+        x: (0..len)
             .step_by(step)
-            .copied()
+            .map(|i| frame.ch1.sample(i))
             .collect(),
-        y: ch2.samples[..len].iter().step_by(step).copied().collect(),
+        y: (0..len).step_by(step).map(|i| ch2.sample(i)).collect(),
     }
 }
 
@@ -166,8 +170,8 @@ mod tests {
     fn frame(ch1: Waveform, ch2: Option<Waveform>) -> Frame {
         Frame {
             sequence: 7,
-            ch1,
-            ch2,
+            ch1: ch1.into(),
+            ch2: ch2.map(Into::into),
             triggered: true,
             trigger_sample: Some(0),
             config: ViewSettings::default().initial_config(),
@@ -194,7 +198,7 @@ mod tests {
     fn riduzione_limita_i_bin_e_conserva_il_massimo() {
         let fs = 1_000_000.0;
         let f = frame(sinusoide(10_000, 1_000.0, fs), None);
-        let piena = spectrum(&f.ch1, Window::Hann).dbv();
+        let piena = spectrum(&f.ch1.volts(), Window::Hann).dbv();
         let v = spectrum_view(&f, [true, false], WindowName::Hann, 64);
         let ch = v.channels[0].as_ref().expect("CH1");
         assert!(ch.dbv.len() <= 64, "lunghezza {}", ch.dbv.len());

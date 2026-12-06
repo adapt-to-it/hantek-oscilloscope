@@ -70,10 +70,18 @@ pub struct MeasureSnapshot {
 
 /// Misure di `frame` sui canali attivi in `enabled`, con `h6022_dsp::measure`.
 pub fn snapshot(frame: &Frame, enabled: [bool; 2]) -> MeasureSnapshot {
-    let ch1 = if enabled[0] { Some(&frame.ch1) } else { None };
-    let ch2 = if enabled[1] { frame.ch2.as_ref() } else { None };
-    let m1 = ch1.map(measure_with_rising);
-    let m2 = ch2.map(measure_with_rising);
+    let ch1 = if enabled[0] {
+        Some(frame.ch1.volts())
+    } else {
+        None
+    };
+    let ch2 = if enabled[1] {
+        frame.ch2.as_ref().map(|c| c.volts())
+    } else {
+        None
+    };
+    let m1 = ch1.as_ref().map(measure_with_rising);
+    let m2 = ch2.as_ref().map(measure_with_rising);
     let (phase_deg, delay_s) = match (&m1, &m2) {
         (Some((_, a)), Some((_, b))) => (phase_from_rising(a, b), delay_from_rising(a, b)),
         _ => (None, None),
@@ -116,8 +124,8 @@ mod tests {
     fn frame(ch1: Waveform, ch2: Option<Waveform>) -> Frame {
         Frame {
             sequence: 7,
-            ch1,
-            ch2,
+            ch1: ch1.into(),
+            ch2: ch2.map(Into::into),
             triggered: true,
             trigger_sample: Some(0),
             config: ViewSettings::default().initial_config(),

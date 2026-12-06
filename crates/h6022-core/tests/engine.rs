@@ -95,7 +95,7 @@ fn rising_trigger_at_1_5_v_lands_on_pretrigger_index() {
 
     assert!(frame.triggered);
     assert!(frame.trigger_sample.is_some());
-    let samples = &frame.ch1.samples;
+    let samples = &frame.ch1.volts().samples;
     assert_eq!(samples.len(), RECORD_LENGTH);
     assert!(samples[PRE] >= 1.5, "campione di trigger {}", samples[PRE]);
     assert!(
@@ -103,8 +103,8 @@ fn rising_trigger_at_1_5_v_lands_on_pretrigger_index() {
         "campione precedente {}",
         samples[PRE - 1]
     );
-    assert_eq!(frame.ch1.sample_rate, 1_000_000.0);
-    assert!((frame.ch1.t0 + PRE as f64 / 1_000_000.0).abs() < 1e-12);
+    assert_eq!(frame.ch1.sample_rate(), 1_000_000.0);
+    assert!((frame.ch1.t0() + PRE as f64 / 1_000_000.0).abs() < 1e-12);
     assert!(frame.ch2.is_some());
 }
 
@@ -142,8 +142,8 @@ fn auto_without_trigger_publishes_unsynchronized_frames() {
 
     assert!(!frame.triggered);
     assert_eq!(frame.trigger_sample, None);
-    assert_eq!(frame.ch1.samples.len(), RECORD_LENGTH);
-    assert!((frame.ch1.t0 + PRE as f64 / 1_000_000.0).abs() < 1e-12);
+    assert_eq!(frame.ch1.volts().samples.len(), RECORD_LENGTH);
+    assert!((frame.ch1.t0() + PRE as f64 / 1_000_000.0).abs() < 1e-12);
 }
 
 #[test]
@@ -159,22 +159,22 @@ fn roll_publishes_last_samples_without_trigger() {
 
     assert!(!frame.triggered);
     assert_eq!(frame.trigger_sample, None);
-    assert_eq!(frame.ch1.samples.len(), RECORD_LENGTH);
-    assert!((frame.ch1.t0 + RECORD_LENGTH as f64 / 1_000_000.0).abs() < 1e-12);
+    assert_eq!(frame.ch1.volts().samples.len(), RECORD_LENGTH);
+    assert!((frame.ch1.t0() + RECORD_LENGTH as f64 / 1_000_000.0).abs() < 1e-12);
 }
 
 #[test]
 fn probe_multiplies_volts_before_publishing() {
     let plain = start([dc(1.0), dc(1.0)], config(TriggerMode::Auto, SampleRate(1)));
     let plain_rx = plain.subscribe();
-    let plain_value = next_frame(&plain_rx).ch1.samples[0];
+    let plain_value = next_frame(&plain_rx).ch1.volts().samples[0];
     plain.shutdown().unwrap();
 
     let mut probed_config = config(TriggerMode::Auto, SampleRate(1));
     probed_config.probe = [10.0, 1.0];
     let probed = start([dc(1.0), dc(1.0)], probed_config);
     let probed_rx = probed.subscribe();
-    let probed_value = next_frame(&probed_rx).ch1.samples[0];
+    let probed_value = next_frame(&probed_rx).ch1.volts().samples[0];
     probed.shutdown().unwrap();
 
     assert!(
@@ -183,11 +183,44 @@ fn probe_multiplies_volts_before_publishing() {
     );
 }
 
+/// Il buffer contiene codici: cambiare solo la sonda a motore avviato riscala i frame
+/// successivi senza riaprire la sorgente.
+#[test]
+fn probe_change_while_running_rescales_next_frames() {
+    let cfg = config(TriggerMode::Auto, SampleRate(1));
+    let handle = start([dc(1.0), dc(1.0)], cfg);
+    let rx = handle.subscribe();
+    let before = next_frame(&rx).ch1.volts().samples[0];
+    handle
+        .set_config(EngineConfig {
+            probe: [10.0, 1.0],
+            ..cfg
+        })
+        .unwrap();
+    let deadline = Instant::now() + WAIT;
+    let after = loop {
+        let frame = next_frame(&rx);
+        let v = frame.ch1.volts().samples[0];
+        if (v - 10.0 * before).abs() < 1e-3 || Instant::now() > deadline {
+            break (v, frame);
+        }
+    };
+    handle.shutdown().unwrap();
+    assert!(
+        (after.0 - 10.0 * before).abs() < 1e-3,
+        "sonda 10 a caldo: {}, prima {before}",
+        after.0
+    );
+    // I codici restano quelli dell'ADC: cambia solo la scala.
+    let (codes, scale) = after.1.ch1.codes().expect("frame in codici");
+    assert!((scale.volts(codes[0]) - after.0).abs() < 1e-6);
+}
+
 #[test]
 fn set_config_changes_sample_rate_and_frames_follow() {
     let engine = start([dc(1.0), dc(1.0)], config(TriggerMode::Auto, SampleRate(1)));
     let rx = engine.subscribe();
-    assert_eq!(next_frame(&rx).ch1.sample_rate, 1_000_000.0);
+    assert_eq!(next_frame(&rx).ch1.sample_rate(), 1_000_000.0);
 
     let new_rate = SampleRate(2);
     engine
@@ -199,7 +232,7 @@ fn set_config_changes_sample_rate_and_frames_follow() {
     let mut seen = false;
     for _ in 0..50 {
         let frame = next_frame(&rx);
-        if frame.ch1.sample_rate == new_hz {
+        if frame.ch1.sample_rate() == new_hz {
             assert_eq!(frame.config.acquisition.sample_rate, new_rate);
             seen = true;
             break;
@@ -233,9 +266,22 @@ fn start_rejects_record_length_below_minimum() {
     ));
 }
 
+/// Scala di CH1 con la calibrazione predefinita, portata 5 V, sonda 1:1.
+fn scale() -> h6022_usb::CodeScale {
+    h6022_usb::Calibration::default().scale(Channel::Ch1, VoltageRange::V5)
+}
+
+/// Codice ADC più vicino a `volts`.
+fn code(volts: f32) -> u8 {
+    let s = scale();
+    (volts / s.volts_per_code + s.zero)
+        .round()
+        .clamp(0.0, 255.0) as u8
+}
+
 /// Sorgente che restituisce blocchi preparati, poi solo timeout.
 struct Scripted {
-    blocks: std::collections::VecDeque<h6022_core::VoltBlock>,
+    blocks: std::collections::VecDeque<h6022_core::Block>,
 }
 
 impl h6022_core::SampleSource for Scripted {
@@ -243,7 +289,7 @@ impl h6022_core::SampleSource for Scripted {
         Ok(())
     }
 
-    fn read(&mut self, out: &mut h6022_core::VoltBlock) -> h6022_core::types::CoreResult<()> {
+    fn read(&mut self, out: &mut h6022_core::Block) -> h6022_core::types::CoreResult<()> {
         // Il primo blocco arriva dopo la sottoscrizione del test.
         thread::sleep(Duration::from_millis(50));
         match self.blocks.pop_front() {
@@ -268,13 +314,14 @@ impl h6022_core::SampleSource for Scripted {
 fn triggers_and_records_stay_inside_one_segment() {
     // Segmento 1: 600 campioni a 0 V. Segmento 2 dal campione 600: 3 V, poi 0 V,
     // fronti di salita veri a 700 (troppo vicino all'interruzione per il pretrigger) e a 1400.
-    let mut ch1 = vec![0.0f32; 3000];
-    ch1[600..650].fill(3.0);
-    ch1[700..800].fill(3.0);
-    ch1[1400..1600].fill(3.0);
-    let block = h6022_core::VoltBlock {
+    let (zero, high) = (code(0.0), code(3.0));
+    let mut ch1 = vec![zero; 3000];
+    ch1[600..650].fill(high);
+    ch1[700..800].fill(high);
+    ch1[1400..1600].fill(high);
+    let block = h6022_core::Block {
         first_sample: 0,
-        ch2: vec![0.0; ch1.len()],
+        ch2: vec![zero; ch1.len()],
         ch1,
         breaks: vec![600],
     };
@@ -290,21 +337,23 @@ fn triggers_and_records_stay_inside_one_segment() {
     // Il salto a 600 attraversa l'interruzione e il fronte a 700 non ha il pretrigger nel segmento.
     assert_eq!(frame.trigger_sample, Some(1400));
     assert!(rx.try_recv().is_err());
-    assert_eq!(frame.ch1.samples.len(), RECORD_LENGTH);
-    assert_eq!(frame.ch1.samples[PRE], 3.0);
+    assert_eq!(frame.ch1.volts().samples.len(), RECORD_LENGTH);
+    assert_eq!(frame.ch1.volts().samples[PRE], scale().volts(high));
+    assert_eq!(frame.ch1.codes().map(|(c, _)| c[PRE]), Some(high));
 }
 
 #[test]
 fn records_longer_than_segments_are_counted_as_cut() {
     // Quattro segmenti di 500 campioni, ognuno con un fronte a +300: il pretrigger (250) entra,
     // il resto del record (750) no. Il quarto segmento non si chiude e non conta.
-    let mut ch1 = vec![0.0f32; 2000];
+    let (zero, high) = (code(0.0), code(3.0));
+    let mut ch1 = vec![zero; 2000];
     for start in [0, 500, 1000, 1500] {
-        ch1[start + 300..start + 400].fill(3.0);
+        ch1[start + 300..start + 400].fill(high);
     }
-    let block = h6022_core::VoltBlock {
+    let block = h6022_core::Block {
         first_sample: 0,
-        ch2: vec![0.0; ch1.len()],
+        ch2: vec![zero; ch1.len()],
         ch1,
         breaks: vec![500, 1000, 1500],
     };

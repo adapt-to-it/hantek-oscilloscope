@@ -47,7 +47,7 @@ impl H6022Mcp {
     ) -> Result<Json<ClassificationView>, ErrorData> {
         let ch = channel(params.0.channel)?;
         let frame = self.latest()?;
-        offload(move || Ok(classification_view(wave_of(&frame, ch)?)))
+        offload(move || Ok(classification_view(&wave_of(&frame, ch)?)))
             .await
             .map(Json)
     }
@@ -66,7 +66,7 @@ impl H6022Mcp {
         }
         let frame = self.latest()?;
         offload(move || {
-            let wave = wave_of(&frame, ch)?;
+            let wave = &wave_of(&frame, ch)?;
             let trace = digitize(wave, None);
             let segments = segment(&trace, p.min_gap_s)
                 .into_iter()
@@ -101,7 +101,7 @@ impl H6022Mcp {
         }
         let frame = self.latest()?;
         offload(move || {
-            let wave = wave_of(&frame, ch)?;
+            let wave = &wave_of(&frame, ch)?;
             let template = template_of(wave, p.start_s, p.end_s)?;
             let matches = find(wave, &template, min_score, max_matches)
                 .into_iter()
@@ -155,8 +155,12 @@ pub fn export_view(frame: &Frame, p: ExportParams) -> Result<ExportView, ErrorDa
             (ExportFormatName::Vcd, Some(d)) => decode_frame(frame, d)?,
             _ => Vec::new(),
         };
-        let ch1 = digitize(&frame.ch1, threshold);
-        let ch2 = frame.ch2.as_ref().map(|w| digitize(w, threshold));
+        let ch1 = digitize(&frame.ch1.volts(), threshold);
+        let ch2 = frame
+            .ch2
+            .as_ref()
+            .map(|c| c.volts())
+            .map(|w| digitize(&w, threshold));
         let mut traces: Vec<(&str, &LogicTrace)> = vec![("CH1", &ch1)];
         if let Some(t) = &ch2 {
             traces.push(("CH2", t));
@@ -270,11 +274,11 @@ fn decode_frame(frame: &Frame, p: &DecodeParams) -> Result<Vec<Annotation>, Erro
     let threshold = threshold_of(p.threshold_v)?;
     let primary = wave_of(frame, ch)?;
     let secondary = if p.channel == 1 {
-        frame.ch2.as_ref()
+        frame.ch2.as_ref().map(|c| c.volts())
     } else {
-        Some(&frame.ch1)
+        Some(frame.ch1.volts())
     };
-    run_decode(&protocol, primary, secondary, threshold).map_err(invalid)
+    run_decode(&protocol, &primary, secondary.as_ref(), threshold).map_err(invalid)
 }
 
 fn annotation_view(a: &Annotation) -> AnnotationView {
@@ -486,8 +490,8 @@ mod tests {
     fn find_pattern_trova_due_periodi_del_canale_1() {
         let mcp = mcp_with_frame();
         let frame = mcp.latest().unwrap();
-        let wave = &frame.ch1;
-        let period = measure(wave).period.expect("periodo del canale 1");
+        let wave = frame.ch1.volts();
+        let period = measure(&wave).period.expect("periodo del canale 1");
         let params = PatternParams {
             channel: 1,
             start_s: wave.t0,
