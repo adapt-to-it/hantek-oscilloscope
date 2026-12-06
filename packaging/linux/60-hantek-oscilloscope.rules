@@ -1,4 +1,7 @@
-# Hantek 6022BE: accesso USB per gli utenti della sessione locale, senza root.
-# 04b4:6022 è il dispositivo senza firmware, 04b5:6022 dopo il caricamento del firmware.
+# Hantek 6022BE e 6022BL: accesso USB per gli utenti della sessione locale, senza root.
+# VID 04b4 è il dispositivo senza firmware, 04b5 dopo il caricamento del firmware.
+# PID 6022 è il 6022BE, 602a il 6022BL.
 SUBSYSTEM=="usb", ATTRS{idVendor}=="04b4", ATTRS{idProduct}=="6022", MODE="0660", TAG+="uaccess"
 SUBSYSTEM=="usb", ATTRS{idVendor}=="04b5", ATTRS{idProduct}=="6022", MODE="0660", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="04b4", ATTRS{idProduct}=="602a", MODE="0660", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="04b5", ATTRS{idProduct}=="602a", MODE="0660", TAG+="uaccess"

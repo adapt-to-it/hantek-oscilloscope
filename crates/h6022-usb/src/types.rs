@@ -5,6 +5,38 @@ pub const VID_NO_FIRMWARE: u16 = 0x04b4;
 /// VID dopo il caricamento del firmware: il firmware si rienumera con questo VID.
 pub const VID_FIRMWARE: u16 = 0x04b5;
 pub const PID_6022BE: u16 = 0x6022;
+pub const PID_6022BL: u16 = 0x602a;
+
+/// Modello del dispositivo. Il protocollo è lo stesso: i due firmware differiscono solo nei pin
+/// di portata, accoppiamento e uscita di calibrazione. Il PID resta uguale prima e dopo il firmware.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub enum Model {
+    Dso6022Be,
+    Dso6022Bl,
+}
+
+impl Model {
+    /// Ordine di ricerca sul bus.
+    pub const ALL: [Model; 2] = [Model::Dso6022Be, Model::Dso6022Bl];
+
+    pub fn product_id(self) -> u16 {
+        match self {
+            Model::Dso6022Be => PID_6022BE,
+            Model::Dso6022Bl => PID_6022BL,
+        }
+    }
+
+    pub fn from_product_id(pid: u16) -> Option<Model> {
+        Model::ALL.into_iter().find(|m| m.product_id() == pid)
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Model::Dso6022Be => "6022BE",
+            Model::Dso6022Bl => "6022BL",
+        }
+    }
+}
 
 /// Registro CPUCS del FX2: 1 ferma l'8051, 0 lo avvia.
 pub const CPUCS_ADDR: u16 = 0xe600;

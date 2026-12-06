@@ -1,4 +1,4 @@
-//! Riga di comando `h6022` per l'oscilloscopio Hantek 6022BE.
+//! Riga di comando `h6022` per gli oscilloscopi Hantek 6022BE e 6022BL.
 
 mod agent;
 mod guide;
@@ -32,7 +32,7 @@ use parse::{parse_channels, parse_mode, parse_range, parse_rate, parse_trigger_s
 #[command(
     name = "h6022",
     version,
-    about = "Riga di comando per l'oscilloscopio Hantek 6022BE"
+    about = "Riga di comando per gli oscilloscopi Hantek 6022BE e 6022BL"
 )]
 struct Cli {
     #[command(subcommand)]
@@ -265,14 +265,15 @@ fn run() -> Result<()> {
 
 /// Apre il dispositivo e applica frequenza e numero di canali.
 fn open_with(rate: SampleRate, mode: ChannelMode) -> Result<Hantek6022> {
-    let mut dev = Hantek6022::open().context("apertura dell'Hantek 6022BE")?;
+    let mut dev = Hantek6022::open().context("apertura dell'Hantek 6022")?;
     dev.set_sample_rate(rate)?;
     dev.set_channel_mode(mode)?;
     Ok(dev)
 }
 
 fn info() -> Result<()> {
-    let dev = Hantek6022::open().context("apertura dell'Hantek 6022BE")?;
+    let dev = Hantek6022::open().context("apertura dell'Hantek 6022")?;
+    println!("Modello: Hantek {}", dev.model().name());
     println!("Firmware: 0x{:04X}", dev.firmware_version());
     if let Some(info) = dev.firmware_info()? {
         println!("Errore del firmware: {}", fault::describe(info.fault));
@@ -511,7 +512,7 @@ fn serve(port: u16, sim: bool, lan: &LanArgs, stop_on_stdin_eof: bool) -> Result
         (Box::new(SimulatedSource::bench_default()), "simulator")
     } else {
         (
-            Box::new(HardwareSource::open().context("apertura dell'Hantek 6022BE")?),
+            Box::new(HardwareSource::open().context("apertura dell'Hantek 6022")?),
             "hardware",
         )
     };
@@ -657,7 +658,7 @@ fn run_measure(args: &MeasureArgs) -> Result<()> {
     let source: Box<dyn SampleSource> = if args.sim {
         Box::new(SimulatedSource::bench_default())
     } else {
-        Box::new(HardwareSource::open().context("apertura dell'Hantek 6022BE")?)
+        Box::new(HardwareSource::open().context("apertura dell'Hantek 6022")?)
     };
     let engine = Engine::start(source, config)?;
     let collected = collect_frames(&engine, args.frames).map_err(|err| {
@@ -789,7 +790,7 @@ fn eeprom(offset: u16, len: u16) -> Result<()> {
     if len == 0 {
         bail!("--len deve essere maggiore di zero");
     }
-    let dev = Hantek6022::open().context("apertura dell'Hantek 6022BE")?;
+    let dev = Hantek6022::open().context("apertura dell'Hantek 6022")?;
     let bytes = dev.read_eeprom(offset, len)?;
     for (i, row) in bytes.chunks(16).enumerate() {
         let addr = usize::from(offset) + i * 16;

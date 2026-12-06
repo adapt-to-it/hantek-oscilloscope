@@ -1,4 +1,4 @@
-//! Driver USB per l'oscilloscopio Hantek 6022BE.
+//! Driver USB per gli oscilloscopi Hantek 6022BE e 6022BL.
 //!
 //! Il crate carica il firmware nel Cypress FX2LP, invia i comandi vendor,
 //! legge la calibrazione dalla EEPROM e riceve i campioni in streaming bulk.
