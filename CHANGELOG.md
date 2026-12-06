@@ -3,7 +3,7 @@
 Changes in each release of Hantek Oscilloscope. The installers are on the
 [Releases](https://github.com/adapt-to-it/hantek-oscilloscope/releases) page.
 
-## Unreleased
+## 0.2.7
 
 ### Changed
 - Acquisition engine: samples stay as the 8-bit ADC codes from the device, with their
