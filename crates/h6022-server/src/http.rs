@@ -13,7 +13,7 @@ use rmcp::transport::streamable_http_server::{StreamableHttpServerConfig, Stream
 use tokio_util::sync::CancellationToken;
 
 use crate::tools::H6022Mcp;
-use crate::{AppState, RecorderSlot, ServerConfig, access, ws};
+use crate::{AppState, RecorderSlot, ServerConfig, access, link, recordings, ws};
 
 pub struct ServerHandle {
     addr: SocketAddr,
@@ -98,6 +98,12 @@ fn router(state: AppState, cancel: CancellationToken) -> Router {
         .nest_service("/mcp", mcp)
         .route("/ws", get(ws::upgrade))
         .route("/health", get(health))
+        .route("/link", get(link::upgrade))
+        .route("/recordings", get(recordings::list))
+        .route(
+            "/recordings/{name}",
+            get(recordings::download).delete(recordings::delete),
+        )
         .layer(Extension(cancel))
         .layer(middleware::from_fn_with_state(state.clone(), access::guard))
         .with_state(state)

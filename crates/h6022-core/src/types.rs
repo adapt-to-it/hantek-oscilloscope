@@ -15,21 +15,21 @@ pub enum CoreError {
 
 pub type CoreResult<T> = std::result::Result<T, CoreError>;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum Slope {
     Rising,
     Falling,
     Either,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum Polarity {
     Positive,
     Negative,
 }
 
 /// Condizione sulla durata, in secondi.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum WidthCondition {
     LessThan(f64),
     GreaterThan(f64),
@@ -38,14 +38,14 @@ pub enum WidthCondition {
 }
 
 /// Livello logico richiesto su un canale nel trigger a pattern.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum Level {
     High,
     Low,
     DontCare,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum TriggerKind {
     /// Attraversamento di `level`.
     Edge { slope: Slope },
@@ -85,14 +85,14 @@ pub enum TriggerKind {
     },
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum LogicOp {
     And,
     Or,
 }
 
 /// Condizione di un canale nel trigger logico. `Ignore` vale vero in AND e falso in OR.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum LogicCond {
     Edge(Slope),
     High,
@@ -100,7 +100,7 @@ pub enum LogicCond {
     Ignore,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct TriggerConfig {
     pub source: Channel,
     pub kind: TriggerKind,
@@ -112,7 +112,7 @@ pub struct TriggerConfig {
     pub holdoff: f64,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum TriggerMode {
     /// Frame non sincronizzato se il trigger manca per `AUTO_TIMEOUT`.
     Auto,
@@ -124,7 +124,7 @@ pub enum TriggerMode {
     Roll,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct EngineConfig {
     pub acquisition: AcquisitionConfig,
     pub trigger: TriggerConfig,
@@ -137,7 +137,7 @@ pub struct EngineConfig {
     pub probe: [f32; 2],
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum RunState {
     Running,
     /// In attesa di trigger (Normal o Single).
@@ -159,7 +159,7 @@ pub struct Frame {
     pub config: EngineConfig,
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct EngineStats {
     pub frames: u64,
     pub triggers: u64,

@@ -57,6 +57,53 @@ impl Engine {
     }
 }
 
+impl Engine {
+    /// Handle senza thread di acquisizione: lo pilota l'`EngineDriver` restituito, per
+    /// esempio il client di un motore remoto. L'handle si usa come quello di `start`.
+    pub fn driven(config: EngineConfig) -> (EngineHandle, EngineDriver) {
+        todo!()
+    }
+}
+
+/// Comando che un handle pilotato manda al suo driver.
+#[derive(Debug)]
+pub enum DriverCommand {
+    /// Il driver risponde con l'esito sul canale; `set_config` attende la risposta.
+    SetConfig(EngineConfig, Sender<CoreResult<()>>),
+    Run,
+    Pause,
+    /// `EngineHandle::shutdown` o tutti gli handle chiusi.
+    Shutdown,
+}
+
+/// Lato driver di un handle creato con `Engine::driven`.
+pub struct EngineDriver {
+    shared: Arc<Mutex<Shared>>,
+    inbox: Receiver<DriverCommand>,
+}
+
+impl EngineDriver {
+    /// Prossimo comando dagli handle; `None` se in `timeout` non arriva niente.
+    pub fn recv_timeout(&self, timeout: Duration) -> Option<DriverCommand> {
+        todo!()
+    }
+
+    /// Pubblica un frame agli iscritti e come `latest_frame`, con la sua `sequence`.
+    pub fn publish(&self, frame: Frame) {
+        todo!()
+    }
+
+    /// Aggiorna configurazione, stato e contatori letti dagli handle.
+    pub fn update(&self, config: EngineConfig, state: RunState, stats: EngineStats) {
+        todo!()
+    }
+
+    /// Chiude il motore: stato `Stopped`, iscritti disconnessi, nuovi iscritti con canale chiuso.
+    pub fn close(&self) {
+        todo!()
+    }
+}
+
 /// Stato letto dai client e aggiornato dal thread.
 struct Shared {
     config: EngineConfig,

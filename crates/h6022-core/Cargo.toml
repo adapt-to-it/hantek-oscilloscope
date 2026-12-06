@@ -9,3 +9,4 @@ license.workspace = true
 h6022-usb = { path = "../h6022-usb" }
 h6022-dsp = { path = "../h6022-dsp" }
 thiserror.workspace = true
+serde.workspace = true

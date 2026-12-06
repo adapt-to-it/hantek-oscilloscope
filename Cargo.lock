@@ -1410,15 +1410,20 @@ name = "h6022-app"
 version = "0.2.7"
 dependencies = [
  "ctrlc",
+ "futures-util",
  "h6022-core",
  "h6022-record",
  "h6022-server",
  "h6022-usb",
  "h6022-view",
+ "reqwest",
  "serde",
  "serde_json",
+ "sha2",
  "tauri",
  "tauri-build",
+ "tokio",
+ "tokio-tungstenite",
 ]
 
 [[package]]
@@ -1443,6 +1448,7 @@ version = "0.2.7"
 dependencies = [
  "h6022-dsp",
  "h6022-usb",
+ "serde",
  "thiserror 2.0.21",
 ]
 
@@ -1477,6 +1483,7 @@ version = "0.2.7"
 dependencies = [
  "anyhow",
  "axum",
+ "futures-util",
  "h6022-core",
  "h6022-decode",
  "h6022-dsp",
@@ -1486,6 +1493,7 @@ dependencies = [
  "schemars 1.2.3",
  "serde",
  "serde_json",
+ "sha2",
  "tokio",
  "tokio-util",
 ]
@@ -1495,6 +1503,7 @@ name = "h6022-usb"
 version = "0.2.7"
 dependencies = [
  "nusb",
+ "serde",
  "thiserror 2.0.21",
 ]
 

@@ -21,7 +21,7 @@ const RENUMERATION_TIMEOUT: Duration = Duration::from_secs(10);
 const RENUMERATION_POLL: Duration = Duration::from_millis(100);
 
 /// Impostazioni correnti dell'acquisizione.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct AcquisitionConfig {
     pub sample_rate: SampleRate,
     pub mode: ChannelMode,
