@@ -12,7 +12,7 @@ Changes in each release of Hantek Oscilloscope. The installers are on the
   WebSocket. If the link drops, the app reconnects on its own. Part of #13.
 - Remote recordings: REC on a remote device records on the server and then downloads the file
   into the Downloads folder of the computer running the app, with resume and a SHA-256 check.
-  **Keep a copy on the device** leaves the file on the server too. The **Recordings on the
+  **Keep a copy on the device** leaves the file on the server too. The **Recordings on
   device** panel lists, downloads and deletes the files kept on the server (`/recordings`).
 - Without `--sim` and without a device the app now starts with no source, instead of falling
   back to the simulator: the top bar offers Simulator, Retry USB and Connect remote.
