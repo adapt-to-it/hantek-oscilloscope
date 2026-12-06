@@ -341,11 +341,11 @@ pub fn classify(
         return Ok(None);
     };
     let wave = match channel {
-        1 => Some(&frame.ch1),
-        2 => frame.ch2.as_ref(),
+        1 => Some(frame.ch1.volts()),
+        2 => frame.ch2.as_ref().map(|c| c.volts()),
         _ => return Err("canale non valido: usa 1 o 2".to_string()),
     };
-    Ok(wave.map(h6022_server::decode_tools::classification_view))
+    Ok(wave.map(|w| h6022_server::decode_tools::classification_view(&w)))
 }
 
 /// Salva in `$HOME/h6022-recordings` l'immagine PNG del display (tasto P) e ne restituisce il percorso.

@@ -51,16 +51,16 @@ fn header(channels: u16, rate: u32, data_bytes: u32) -> Vec<u8> {
 impl FrameWriter for WavWriter {
     fn write_frame(&mut self, frame: &Frame) -> io::Result<()> {
         let (_, channels) = self.tally.check(frame)?;
-        let samples = frame.ch1.samples.len() as u64;
+        let samples = frame.ch1.len() as u64;
         let total = (self.tally.samples_per_channel + samples) * u64::from(channels) * 4;
         if total > MAX_DATA {
             return Err(invalid_input("WAV oltre 4 GiB"));
         }
-        let ch2 = frame.ch2.as_ref();
+        let ch2 = frame.ch2.as_ref().map(|c| c.volts());
         // WAV intercalato: per ogni campione, un valore per canale.
-        for (i, v1) in frame.ch1.samples.iter().enumerate() {
+        for (i, v1) in frame.ch1.volts().samples.iter().enumerate() {
             self.out.write_all(&v1.to_le_bytes())?;
-            if let Some(ch2) = ch2 {
+            if let Some(ch2) = &ch2 {
                 self.out.write_all(&ch2.samples[i].to_le_bytes())?;
             }
         }

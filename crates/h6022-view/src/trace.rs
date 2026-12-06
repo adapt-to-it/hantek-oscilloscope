@@ -11,7 +11,9 @@
 //! Seguono, per ogni traccia presente in ordine CH1, CH2, M: `columns` f32 dei minimi,
 //! poi `columns` f32 dei massimi. Una colonna senza dati vale NaN.
 
-use h6022_core::Frame;
+use std::ops::Range;
+
+use h6022_core::{ChannelSamples, Frame};
 use h6022_dsp::Waveform;
 
 pub const HEADER_LEN: usize = 36;
@@ -36,6 +38,34 @@ pub struct ColumnTrace {
 /// Riduce `wave` alle colonne di `view`. La colonna `c` copre
 /// `[t_start + c·dt, t_start + (c+1)·dt)` con `dt = (t_end - t_start) / columns`.
 pub fn columns(wave: &Waveform, view: &Viewport) -> ColumnTrace {
+    columns_by(wave.samples.len(), wave.sample_rate, wave.t0, view, |r| {
+        let slice = &wave.samples[r];
+        Some(
+            slice
+                .iter()
+                .fold((f32::INFINITY, f32::NEG_INFINITY), |(lo, hi), &v| {
+                    (lo.min(v), hi.max(v))
+                }),
+        )
+    })
+}
+
+/// Come `columns`, ma sui campioni di un canale: per i codici ADC cerca gli estremi in u8
+/// e converte in volt solo due valori per colonna.
+pub fn channel_columns(ch: &ChannelSamples, view: &Viewport) -> ColumnTrace {
+    columns_by(ch.len(), ch.sample_rate(), ch.t0(), view, |r| {
+        ch.extremes(r)
+    })
+}
+
+/// `extremes` riceve intervalli di indici non vuoti dentro `0..len`.
+fn columns_by(
+    len: usize,
+    sample_rate: f64,
+    t0: f64,
+    view: &Viewport,
+    extremes: impl Fn(Range<usize>) -> Option<(f32, f32)>,
+) -> ColumnTrace {
     let n = view.columns;
     let mut trace = ColumnTrace {
         min: vec![f32::NAN; n],
@@ -45,20 +75,15 @@ pub fn columns(wave: &Waveform, view: &Viewport) -> ColumnTrace {
     if n == 0
         || span.is_nan()
         || span <= 0.0
-        || wave.sample_rate.is_nan()
-        || wave.sample_rate <= 0.0
-        || wave.samples.is_empty()
+        || sample_rate.is_nan()
+        || sample_rate <= 0.0
+        || len == 0
     {
         return trace;
     }
     let dt = span / n as f64;
-    let len = wave.samples.len();
     // Indice del primo campione con tempo >= t.
-    let index_at = |t: f64| {
-        ((t - wave.t0) * wave.sample_rate)
-            .ceil()
-            .clamp(0.0, len as f64) as usize
-    };
+    let index_at = |t: f64| ((t - t0) * sample_rate).ceil().clamp(0.0, len as f64) as usize;
     let mut next = index_at(view.t_start);
     for c in 0..n {
         let start = next;
@@ -67,13 +92,10 @@ pub fn columns(wave: &Waveform, view: &Viewport) -> ColumnTrace {
         if start >= end {
             continue;
         }
-        let (lo, hi) = wave.samples[start..end]
-            .iter()
-            .fold((f32::INFINITY, f32::NEG_INFINITY), |(lo, hi), &v| {
-                (lo.min(v), hi.max(v))
-            });
-        trace.min[c] = lo;
-        trace.max[c] = hi;
+        if let Some((lo, hi)) = extremes(start..end) {
+            trace.min[c] = lo;
+            trace.max[c] = hi;
+        }
     }
     trace
 }
@@ -90,25 +112,28 @@ pub fn encode_display(
         columns: view.columns.clamp(1, MAX_COLUMNS),
         ..*view
     };
-    let mut waves: Vec<&Waveform> = [Some(&frame.ch1), frame.ch2.as_ref()]
+    let channels: Vec<&ChannelSamples> = [Some(&frame.ch1), frame.ch2.as_ref()]
         .into_iter()
         .zip(enabled)
-        .filter_map(|(wave, on)| wave.filter(|_| on))
+        .filter_map(|(ch, on)| ch.filter(|_| on))
         .collect();
-    waves.extend(math);
+    let traces = channels.len() + usize::from(math.is_some());
     let mask = u8::from(enabled[0])
         | (u8::from(enabled[1] && frame.ch2.is_some()) << 1)
         | (u8::from(math.is_some()) << 2);
-    let mut out = Vec::with_capacity(HEADER_LEN + waves.len() * view.columns * 8);
+    let mut out = Vec::with_capacity(HEADER_LEN + traces * view.columns * 8);
     out.extend_from_slice(&frame.sequence.to_le_bytes());
     out.extend_from_slice(&view.t_start.to_le_bytes());
     out.extend_from_slice(&view.t_end.to_le_bytes());
-    out.extend_from_slice(&frame.ch1.sample_rate.to_le_bytes());
+    out.extend_from_slice(&frame.ch1.sample_rate().to_le_bytes());
     out.push(u8::from(frame.triggered));
     out.push(mask);
     out.extend_from_slice(&(view.columns as u16).to_le_bytes());
-    for wave in waves {
-        let trace = columns(wave, &view);
+    let traces = channels
+        .into_iter()
+        .map(|ch| channel_columns(ch, &view))
+        .chain(math.map(|wave| columns(wave, &view)));
+    for trace in traces {
         for v in trace.min.iter().chain(&trace.max) {
             out.extend_from_slice(&v.to_le_bytes());
         }
@@ -119,6 +144,29 @@ pub fn encode_display(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn columns_on_codes_match_columns_on_volts() {
+        let scale = h6022_usb::CodeScale {
+            zero: 127.6,
+            volts_per_code: 0.0391,
+        };
+        let codes: Vec<u8> = (0..10_007u32).map(|i| (i * 37 % 256) as u8).collect();
+        let ch = ChannelSamples::from_codes(codes, scale, 1e6, -0.002);
+        for n in [1, 7, 640, 8192, 20_000] {
+            let view = Viewport {
+                t_start: -0.0025,
+                t_end: 0.009,
+                columns: n,
+            };
+            let on_codes = channel_columns(&ch, &view);
+            let on_volts = columns(&ch.volts(), &view);
+            // NaN != NaN: confronta i bit.
+            let bits = |v: &[f32]| v.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
+            assert_eq!(bits(&on_codes.min), bits(&on_volts.min), "{n} colonne");
+            assert_eq!(bits(&on_codes.max), bits(&on_volts.max), "{n} colonne");
+        }
+    }
 
     fn ramp(len: usize, rate: f64, t0: f64) -> Waveform {
         Waveform {
@@ -182,8 +230,8 @@ mod tests {
     fn frame_due_canali() -> Frame {
         Frame {
             sequence: 3,
-            ch1: costante(1.0),
-            ch2: Some(costante(2.0)),
+            ch1: costante(1.0).into(),
+            ch2: Some(costante(2.0).into()),
             triggered: true,
             trigger_sample: Some(0),
             config: crate::settings::ViewSettings::default().initial_config(),

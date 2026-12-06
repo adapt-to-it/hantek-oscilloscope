@@ -149,7 +149,7 @@ pub(crate) fn invalid_input(msg: impl Into<String>) -> io::Error {
 /// Frequenza di campionamento e numero di canali di un frame.
 fn shape(frame: &Frame) -> (f64, u8) {
     let channels = if frame.ch2.is_some() { 2 } else { 1 };
-    (frame.ch1.sample_rate, channels)
+    (frame.ch1.sample_rate(), channels)
 }
 
 /// Stato comune agli scrittori: parametri fissati dal primo frame e conteggi.
@@ -166,7 +166,7 @@ impl Tally {
     pub fn check(&self, frame: &Frame) -> io::Result<(f64, u8)> {
         let (rate, channels) = shape(frame);
         if let Some(ch2) = &frame.ch2
-            && (ch2.sample_rate != rate || ch2.samples.len() != frame.ch1.samples.len())
+            && (ch2.sample_rate() != rate || ch2.len() != frame.ch1.len())
         {
             return Err(invalid_input(
                 "canali con frequenza o numero di campioni diversi",
@@ -185,7 +185,7 @@ impl Tally {
     pub fn commit(&mut self, frame: &Frame) {
         self.layout = Some(shape(frame));
         self.frames += 1;
-        self.samples_per_channel += frame.ch1.samples.len() as u64;
+        self.samples_per_channel += frame.ch1.len() as u64;
         self.record_length = frame.config.record_length;
     }
 
@@ -279,11 +279,15 @@ pub(crate) mod support {
                 samples: ch1,
                 sample_rate: rate,
                 t0,
-            },
-            ch2: ch2.map(|samples| Waveform {
-                samples,
-                sample_rate: rate,
-                t0,
+            }
+            .into(),
+            ch2: ch2.map(|samples| {
+                Waveform {
+                    samples,
+                    sample_rate: rate,
+                    t0,
+                }
+                .into()
             }),
             triggered: true,
             trigger_sample: Some(0),

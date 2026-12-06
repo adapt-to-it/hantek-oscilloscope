@@ -1,5 +1,7 @@
 //! Strumenti applicati al display: filtro su un canale e traccia matematica M (serde camelCase).
 
+use std::borrow::Cow;
+
 use h6022_core::Frame;
 use h6022_dsp::Waveform;
 use h6022_dsp::filter::{FilterKind, apply};
@@ -86,48 +88,48 @@ impl ToolSettings {
     }
 }
 
-/// Copia di `frame` con il filtro applicato al canale scelto (Butterworth, q = 0.7071).
-/// Senza filtro, o con il canale assente, restituisce una copia invariata.
-pub fn filtered(frame: &Frame, filter: &FilterSettings) -> Frame {
+/// `frame` con il filtro applicato al canale scelto (Butterworth, q = 0.7071).
+/// Senza filtro restituisce il frame stesso, senza copiarlo.
+pub fn filtered<'a>(frame: &'a Frame, filter: &FilterSettings) -> Cow<'a, Frame> {
     let kind = match filter.kind {
-        FilterType::None => return frame.clone(),
+        FilterType::None => return Cow::Borrowed(frame),
         FilterType::LowPass => FilterKind::LowPass,
         FilterType::HighPass => FilterKind::HighPass,
         FilterType::BandPass => FilterKind::BandPass,
     };
     let mut out = frame.clone();
     match filter.channel {
-        0 => out.ch1 = apply(&frame.ch1, kind, filter.cutoff_hz, FILTER_Q),
+        0 => out.ch1 = apply(&frame.ch1.volts(), kind, filter.cutoff_hz, FILTER_Q).into(),
         1 => {
             out.ch2 = frame
                 .ch2
                 .as_ref()
-                .map(|ch2| apply(ch2, kind, filter.cutoff_hz, FILTER_Q))
+                .map(|ch2| apply(&ch2.volts(), kind, filter.cutoff_hz, FILTER_Q).into())
         }
         _ => {}
     }
-    out
+    Cow::Owned(out)
 }
 
 /// Traccia M calcolata da `frame`. `None` con `MathOp::Off`, oppure se l'operazione
 /// richiede CH2 e il frame non lo ha. `ch1_volts_per_div` serve a normalizzare
 /// derivata e integrale; con un valore non positivo il risultato resta in unità native.
 pub fn math_trace(frame: &Frame, op: MathOp, ch1_volts_per_div: f32) -> Option<Waveform> {
-    let ch1 = &frame.ch1;
+    let ch1 = frame.ch1.volts();
     match op {
         MathOp::Off => None,
         MathOp::Add | MathOp::Sub | MathOp::Mul => {
-            let ch2 = frame.ch2.as_ref()?;
+            let ch2 = frame.ch2.as_ref().map(|c| c.volts())?;
             let binary_op = match op {
                 MathOp::Add => BinaryOp::Add,
                 MathOp::Sub => BinaryOp::Sub,
                 _ => BinaryOp::Mul,
             };
-            Some(binary(ch1, ch2, binary_op))
+            Some(binary(&ch1, &ch2, binary_op))
         }
-        MathOp::Derivative => Some(normalizza(derivative(ch1), ch1_volts_per_div)),
+        MathOp::Derivative => Some(normalizza(derivative(&ch1), ch1_volts_per_div)),
         MathOp::Integral => {
-            let integrale = integrate(ch1);
+            let integrale = integrate(&ch1);
             let media = media(&integrale.samples);
             let senza_media = scale(&integrale, 1.0, -media);
             Some(normalizza(senza_media, ch1_volts_per_div))
@@ -173,8 +175,8 @@ mod tests {
     fn frame(ch1: Waveform, ch2: Option<Waveform>) -> Frame {
         Frame {
             sequence: 1,
-            ch1,
-            ch2,
+            ch1: ch1.into(),
+            ch2: ch2.map(Into::into),
             triggered: true,
             trigger_sample: Some(0),
             config: ViewSettings::default().initial_config(),
@@ -217,7 +219,7 @@ mod tests {
             kind: FilterType::LowPass,
             cutoff_hz: 1_000.0,
         };
-        assert_eq!(filtered(&f, &filtro), f);
+        assert_eq!(*filtered(&f, &filtro), f);
     }
 
     #[test]
@@ -235,7 +237,8 @@ mod tests {
         let out = filtered(&f, &filtro);
         // Salta il transitorio.
         let skip = 5_000;
-        let gain_db = 20.0 * (rms(&out.ch1.samples[skip..]) / rms(&samples[skip..])).log10();
+        let gain_db =
+            20.0 * (rms(&out.ch1.volts().samples[skip..]) / rms(&samples[skip..])).log10();
         assert!(gain_db < -40.0, "attenuazione {gain_db} dB");
     }
 

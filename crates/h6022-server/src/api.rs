@@ -198,7 +198,9 @@ pub struct StatusView {
     pub warning: Option<String>,
     pub config: ConfigView,
     pub recording: Option<RecordingView>,
-    /// Per esempio "ws://127.0.0.1:6022/ws".
+    /// Per esempio "ws://127.0.0.1:6022/ws". Messaggi in volt f32 (`H6022WS1`); con
+    /// `?format=u8` codici ADC a 8 bit più la scala per canale (`H6022WS2`), un quarto dei
+    /// byte con gli stessi volt dopo la decodifica. `?max_fps=` limita i frame al secondo.
     pub websocket_url: String,
 }
 

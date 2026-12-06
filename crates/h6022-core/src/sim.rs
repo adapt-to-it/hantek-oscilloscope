@@ -6,9 +6,9 @@ use std::time::Duration;
 
 #[cfg(test)]
 use h6022_usb::VoltageRange;
-use h6022_usb::{AcquisitionConfig, Calibration, Channel, ChannelMode};
+use h6022_usb::{AcquisitionConfig, Block, Calibration, Channel, ChannelMode};
 
-use crate::source::{SampleSource, VoltBlock};
+use crate::source::SampleSource;
 use crate::types::{CoreError, CoreResult};
 
 /// Campioni per canale a ogni `read` del banco di prova.
@@ -74,13 +74,12 @@ impl SimulatedSource {
         self.signals[channel_index(channel)] = spec;
     }
 
-    /// Genera `block_len` campioni del canale a partire da `self.sample`, quantizzati.
-    fn fill(&mut self, channel: Channel, config: AcquisitionConfig, out: &mut Vec<f32>) {
+    /// Genera `block_len` codici ADC del canale a partire da `self.sample`.
+    fn fill(&mut self, channel: Channel, config: AcquisitionConfig, out: &mut Vec<u8>) {
         let range = config.range[channel_index(channel)];
         let spec = self.signals[channel_index(channel)];
         let hz = f64::from(config.sample_rate.hz());
         let code = f64::from(range.code());
-        let calibration = Calibration::default();
 
         out.clear();
         out.reserve(self.block_len);
@@ -91,9 +90,8 @@ impl SimulatedSource {
                 + f64::from(spec.amplitude)
                     * shape_value(spec.shape, spec.frequency, spec.phase_deg, t)
                 + noise;
-            // Come l'ADC reale: conteggi a 8 bit con zero a 128, poi di nuovo in volt.
-            let raw = (v * code * 128.0 / 5.12 + 128.0).round().clamp(0.0, 255.0) as u8;
-            out.push(calibration.to_volts(channel, range, raw));
+            // Come l'ADC reale: conteggi a 8 bit con zero a 128.
+            out.push((v * code * 128.0 / 5.12 + 128.0).round().clamp(0.0, 255.0) as u8);
         }
     }
 
@@ -179,7 +177,7 @@ impl SampleSource for SimulatedSource {
         Ok(())
     }
 
-    fn read(&mut self, out: &mut VoltBlock) -> CoreResult<()> {
+    fn read(&mut self, out: &mut Block) -> CoreResult<()> {
         let config = self
             .config
             .ok_or_else(|| CoreError::InvalidConfig("read prima di configure".to_string()))?;
@@ -225,20 +223,23 @@ mod tests {
         })
         .unwrap();
 
-        let mut out = VoltBlock::default();
+        let mut out = Block::default();
         src.read(&mut out).unwrap();
 
         assert_eq!(out.ch1.len(), 100_000);
         assert_eq!(out.ch2.len(), 100_000);
-        let mean = out.ch1.iter().map(|&v| f64::from(v)).sum::<f64>() / out.ch1.len() as f64;
+        let mut volts = Vec::new();
+        src.calibration()
+            .to_volts_slice(Channel::Ch1, VoltageRange::V5, &out.ch1, &mut volts);
+        let mean = volts.iter().map(|&v| f64::from(v)).sum::<f64>() / volts.len() as f64;
         assert!((mean - 1.5).abs() < 0.05, "media CH1 {mean}");
-        assert!(out.ch1.iter().all(|&v| (-0.1..=3.1).contains(&v)));
+        assert!(volts.iter().all(|&v| (-0.1..=3.1).contains(&v)));
     }
 
     #[test]
     fn read_before_configure_is_invalid_config() {
         let mut src = SimulatedSource::bench_default();
-        let mut out = VoltBlock::default();
+        let mut out = Block::default();
         assert!(matches!(
             src.read(&mut out),
             Err(CoreError::InvalidConfig(_))
@@ -255,7 +256,7 @@ mod tests {
             coupling: [Coupling::Dc; 2],
         })
         .unwrap();
-        let mut out = VoltBlock::default();
+        let mut out = Block::default();
         src.read(&mut out).unwrap();
         assert_eq!(out.ch1.len(), 64);
         assert!(out.ch2.is_empty());
@@ -271,7 +272,7 @@ mod tests {
             coupling: [Coupling::Dc; 2],
         };
         src.configure(&config).unwrap();
-        let mut out = VoltBlock::default();
+        let mut out = Block::default();
         src.read(&mut out).unwrap();
         assert_eq!(out.first_sample, 0);
         src.read(&mut out).unwrap();

@@ -8,11 +8,10 @@ use std::time::{Duration, Instant};
 
 use axum::http::request::Parts;
 use h6022_core::{
-    EngineConfig, EngineHandle, Frame, LogicCond, LogicOp, RunState, Slope, TriggerKind,
-    TriggerMode,
+    ChannelSamples, EngineConfig, EngineHandle, Frame, LogicCond, LogicOp, RunState, Slope,
+    TriggerKind, TriggerMode,
 };
 use h6022_dsp::measure::{Measurements, delay_seconds, measure as measure_wave, phase_degrees};
-use h6022_dsp::resample::min_max_decimate;
 use h6022_dsp::spectrum::spectrum as spectrum_of;
 use h6022_dsp::{Waveform, Window};
 use h6022_record::{Format, RecordLimit, RecordStatus, RecordSummary, Recorder};
@@ -254,7 +253,7 @@ impl H6022Mcp {
             for frame in &frames {
                 for (number, list) in per_channel.iter_mut() {
                     if let Some(wave) = wave_by_number(frame, *number) {
-                        list.push(measure_wave(wave));
+                        list.push(measure_wave(&wave));
                     }
                 }
             }
@@ -262,10 +261,11 @@ impl H6022Mcp {
                 .iter()
                 .map(|(number, list)| channel_measures(*number, list))
                 .collect();
-            let (phase_deg, delay_s) = match (&last.ch1, &last.ch2) {
-                (a, Some(b)) => (phase_degrees(a, b), delay_seconds(a, b)),
-                _ => (None, None),
-            };
+            let (phase_deg, delay_s) =
+                match (last.ch1.volts(), last.ch2.as_ref().map(|c| c.volts())) {
+                    (a, Some(b)) => (phase_degrees(&a, &b), delay_seconds(&a, &b)),
+                    _ => (None, None),
+                };
             Ok(MeasureView {
                 frames: n as u32,
                 channels,
@@ -288,7 +288,7 @@ impl H6022Mcp {
         let peaks_n = peaks_of(params.0.peaks)?;
         let frame = self.latest()?;
         offload(move || {
-            let wave = wave_of(&frame, ch)?;
+            let wave = &wave_of(&frame, ch)?;
             let sp = spectrum_of(wave, window_of(window));
             let peaks: Vec<PeakView> = sp
                 .peaks(peaks_n)
@@ -347,7 +347,7 @@ impl H6022Mcp {
         let ch = channel(number)?;
         let frame = self.latest()?;
         offload(move || {
-            let wave = wave_of(&frame, ch)?;
+            let wave = &wave_of(&frame, ch)?;
             let m = measure_wave(wave);
             let thd = m
                 .frequency
@@ -483,20 +483,22 @@ fn range_from_volts(volts: f32) -> Result<VoltageRange, ErrorData> {
         .ok_or_else(|| invalid("portata non valida: usa 5, 2.5, 1 o 0.5 V"))
 }
 
-pub(crate) fn wave_of(frame: &Frame, ch: Channel) -> Result<&Waveform, ErrorData> {
+/// Volt del canale `ch`, convertiti dai codici a ogni chiamata.
+pub(crate) fn wave_of(frame: &Frame, ch: Channel) -> Result<Waveform, ErrorData> {
     match ch {
-        Channel::Ch1 => Ok(&frame.ch1),
+        Channel::Ch1 => Ok(frame.ch1.volts()),
         Channel::Ch2 => frame
             .ch2
             .as_ref()
+            .map(|c| c.volts())
             .ok_or_else(|| invalid("CH2 non attivo: la modalità ha un solo canale")),
     }
 }
 
-fn wave_by_number(frame: &Frame, number: u8) -> Option<&Waveform> {
+fn wave_by_number(frame: &Frame, number: u8) -> Option<Waveform> {
     match number {
-        1 => Some(&frame.ch1),
-        2 => frame.ch2.as_ref(),
+        1 => Some(frame.ch1.volts()),
+        2 => frame.ch2.as_ref().map(|c| c.volts()),
         _ => None,
     }
 }
@@ -576,18 +578,24 @@ fn collect_frames(rx: &Receiver<Arc<Frame>>, n: usize, timeout: Duration) -> Vec
     frames
 }
 
-fn trace(channel: u8, wave: &Waveform, points: usize) -> TraceView {
-    let pairs = min_max_decimate(&wave.samples, points);
+/// Stessi gruppi di `min_max_decimate`, con gli estremi cercati sui codici: converte in volt
+/// solo due valori per gruppo invece dell'intero canale.
+fn trace(channel: u8, ch: &ChannelSamples, points: usize) -> TraceView {
+    let n = ch.len();
+    let count = points.min(n);
+    let (min_v, max_v) = (0..count)
+        .filter_map(|i| ch.extremes(i * n / count..(i + 1) * n / count))
+        .unzip();
     TraceView {
         channel,
-        min_v: pairs.iter().map(|p| p.0).collect(),
-        max_v: pairs.iter().map(|p| p.1).collect(),
+        min_v,
+        max_v,
     }
 }
 
 fn frame_view(frame: &Frame, points: usize) -> FrameView {
-    let rate = frame.ch1.sample_rate;
-    let n = frame.ch1.samples.len();
+    let rate = frame.ch1.sample_rate();
+    let n = frame.ch1.len();
     let points = points.min(frame.config.record_length);
     let mut channels = vec![trace(1, &frame.ch1, points)];
     if let Some(ch2) = &frame.ch2 {
@@ -598,8 +606,8 @@ fn frame_view(frame: &Frame, points: usize) -> FrameView {
         triggered: frame.triggered,
         sample_rate_hz: rate,
         record_length: frame.config.record_length,
-        t_start_s: frame.ch1.t0,
-        t_end_s: frame.ch1.t0 + n.saturating_sub(1) as f64 / rate,
+        t_start_s: frame.ch1.t0(),
+        t_end_s: frame.ch1.t0() + n.saturating_sub(1) as f64 / rate,
         points: channels.first().map_or(0, |t| t.min_v.len()),
         channels,
     }

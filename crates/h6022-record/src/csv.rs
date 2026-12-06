@@ -41,10 +41,11 @@ impl FrameWriter for CsvWriter {
             self.header = true;
         }
         let index = self.tally.frames;
-        for (i, v1) in frame.ch1.samples.iter().enumerate() {
-            let t = frame.ch1.t0 + i as f64 / rate;
+        let ch2 = frame.ch2.as_ref().map(|c| c.volts());
+        for (i, v1) in frame.ch1.volts().samples.iter().enumerate() {
+            let t = frame.ch1.t0() + i as f64 / rate;
             write!(self.out, "{index},{t:.9},{v1:.6}")?;
-            if let Some(ch2) = &frame.ch2 {
+            if let Some(ch2) = &ch2 {
                 write!(self.out, ",{:.6}", ch2.samples[i])?;
             }
             writeln!(self.out)?;

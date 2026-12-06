@@ -14,7 +14,7 @@ pub mod stream;
 pub mod transport;
 pub mod types;
 
-pub use calibration::Calibration;
+pub use calibration::{Calibration, CodeScale};
 pub use device::{AcquisitionConfig, Hantek6022};
 pub use error::{Error, Result};
 pub use stream::{Block, Stream, StreamConfig, StreamStats};
