@@ -89,6 +89,33 @@ pub fn create(path: &Path, format: Format) -> io::Result<Box<dyn FrameWriter>> {
 pub struct RecordLimit {
     pub max_frames: Option<u64>,
     pub max_seconds: Option<f64>,
+    /// Dimensione massima del file in byte, controllata dopo ogni frame: il file può
+    /// superarla al massimo di un frame.
+    pub max_bytes: Option<u64>,
+}
+
+/// Byte occupati dai file dentro `dir`, sottocartelle comprese. I collegamenti simbolici
+/// non vengono seguiti; una cartella assente vale 0.
+pub fn dir_size(dir: &Path) -> io::Result<u64> {
+    let mut total = 0;
+    let mut pending = vec![dir.to_path_buf()];
+    while let Some(current) = pending.pop() {
+        let entries = match std::fs::read_dir(&current) {
+            Ok(entries) => entries,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+            Err(e) => return Err(e),
+        };
+        for entry in entries {
+            let entry = entry?;
+            let kind = entry.file_type()?;
+            if kind.is_dir() {
+                pending.push(entry.path());
+            } else if kind.is_file() {
+                total += entry.metadata()?.len();
+            }
+        }
+    }
+    Ok(total)
 }
 
 /// Contenuto del JSON dei metadati e risultato di `finish`.
@@ -267,6 +294,17 @@ pub(crate) mod support {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn dir_size_somma_anche_le_sottocartelle() {
+        let dir = support::scratch("dir-size");
+        std::fs::create_dir_all(dir.join("sub")).unwrap();
+        std::fs::write(dir.join("a.csv"), [0u8; 100]).unwrap();
+        std::fs::write(dir.join("sub/b.csv"), [0u8; 23]).unwrap();
+        assert_eq!(dir_size(&dir).unwrap(), 123);
+        assert_eq!(dir_size(&dir.join("assente")).unwrap(), 0);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     use super::*;
     use crate::support::scratch;
 

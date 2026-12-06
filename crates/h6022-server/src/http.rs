@@ -4,6 +4,7 @@ use std::net::{SocketAddr, TcpListener as StdTcpListener};
 use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 
+use axum::middleware;
 use axum::routing::get;
 use axum::{Extension, Json, Router};
 use h6022_core::EngineHandle;
@@ -12,7 +13,7 @@ use rmcp::transport::streamable_http_server::{StreamableHttpServerConfig, Stream
 use tokio_util::sync::CancellationToken;
 
 use crate::tools::H6022Mcp;
-use crate::{AppState, RecorderSlot, ServerConfig, ws};
+use crate::{AppState, RecorderSlot, ServerConfig, access, ws};
 
 pub struct ServerHandle {
     addr: SocketAddr,
@@ -48,6 +49,7 @@ pub fn spawn_with(
         source,
         addr,
         recorder: Arc::clone(&recorder),
+        remote: config.remote.map(Arc::new),
     };
     let cancel = CancellationToken::new();
     let token = cancel.clone();
@@ -63,6 +65,8 @@ pub fn spawn_with(
             runtime.block_on(async move {
                 let listener = tokio::net::TcpListener::from_std(listener).expect("listener tokio");
                 let app = router(state, token.clone());
+                // L'indirizzo del client serve ad `access::guard` per riconoscere quelli locali.
+                let app = app.into_make_service_with_connect_info::<SocketAddr>();
                 if let Err(e) = axum::serve(listener, app)
                     .with_graceful_shutdown(token.cancelled_owned())
                     .await
@@ -85,13 +89,17 @@ fn router(state: AppState, cancel: CancellationToken) -> Router {
     let mcp = StreamableHttpService::new(
         move || Ok(H6022Mcp::new(mcp_state.clone())),
         Arc::new(LocalSessionManager::default()),
-        StreamableHttpServerConfig::default().with_cancellation_token(cancel.child_token()),
+        // Host e Origin li controlla `access::guard` per tutte le rotte, con le regole LAN.
+        StreamableHttpServerConfig::default()
+            .disable_allowed_hosts()
+            .with_cancellation_token(cancel.child_token()),
     );
     Router::new()
         .nest_service("/mcp", mcp)
         .route("/ws", get(ws::upgrade))
         .route("/health", get(health))
         .layer(Extension(cancel))
+        .layer(middleware::from_fn_with_state(state.clone(), access::guard))
         .with_state(state)
 }
 

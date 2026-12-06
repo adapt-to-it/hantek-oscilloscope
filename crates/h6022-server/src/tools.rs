@@ -20,6 +20,7 @@ use rmcp::handler::server::wrapper::Parameters;
 use rmcp::{ErrorData, Json, ServerHandler, tool, tool_handler, tool_router};
 
 use crate::AppState;
+use crate::access::{self, RemoteAccess};
 use crate::api::{
     AnalysisView, AnalyzeParams, CaptureParams, ChannelMeasures, CondName, ConfigPatch, ConfigView,
     CouplingName, FormatName, FrameView, LogicOpName, LogicTrigger, MeasureParams, MeasureView,
@@ -30,7 +31,7 @@ use crate::api::{
 
 #[derive(Clone)]
 pub struct H6022Mcp {
-    state: AppState,
+    pub(crate) state: AppState,
     tool_router: ToolRouter<Self>,
 }
 
@@ -314,7 +315,13 @@ impl H6022Mcp {
         params: Parameters<RecordParams>,
     ) -> Result<Json<RecordingView>, ErrorData> {
         let mut slot = self.recorder()?;
-        begin_recording(&mut slot, &self.state.engine, params.0).map(Json)
+        begin_recording(
+            &mut slot,
+            &self.state.engine,
+            params.0,
+            self.state.remote.as_deref(),
+        )
+        .map(Json)
     }
 
     #[tool(description = "Ferma la registrazione in corso e restituisce il riepilogo.")]
@@ -728,10 +735,12 @@ fn format_name(format: Format) -> FormatName {
 
 /// Avvia una registrazione in `slot`, condiviso da app e MCP. Una registrazione già finita per
 /// limite viene chiusa prima; una ancora attiva dà errore, chiunque l'abbia avviata.
+/// Con `remote` (server in LAN) il file resta nella cartella delle registrazioni e nella quota.
 pub fn begin_recording(
     slot: &mut Option<Recorder>,
     engine: &EngineHandle,
     params: RecordParams,
+    remote: Option<&RemoteAccess>,
 ) -> Result<RecordingView, ErrorData> {
     if let Some(old) = slot.take() {
         if old.status().running {
@@ -742,21 +751,34 @@ pub fn begin_recording(
         }
         let _ = old.stop();
     }
-    let recorder = start_recorder(engine, params)?;
+    let recorder = start_recorder(engine, params, remote)?;
     let view = recording_view(recorder.status());
     *slot = Some(recorder);
     Ok(view)
 }
 
 /// Valida i parametri e avvia una registrazione; la usa `begin_recording`.
-pub fn start_recorder(engine: &EngineHandle, p: RecordParams) -> Result<Recorder, ErrorData> {
+pub fn start_recorder(
+    engine: &EngineHandle,
+    p: RecordParams,
+    remote: Option<&RemoteAccess>,
+) -> Result<Recorder, ErrorData> {
     if p.max_seconds.is_some_and(|s| !(s > 0.0 && s.is_finite())) {
         return Err(invalid("max_seconds deve essere positivo"));
     }
+    let max_bytes = match remote {
+        Some(r) => {
+            confined(&p.path)?;
+            let dir = h6022_record::recordings_dir().map_err(|e| internal(e.to_string()))?;
+            Some(access::quota_left(&dir, r.quota_bytes).map_err(invalid)?)
+        }
+        None => None,
+    };
     let (path, format) = recording_target(&p.path, p.format)?;
     let limit = RecordLimit {
         max_frames: p.max_frames,
         max_seconds: p.max_seconds,
+        max_bytes,
     };
     Recorder::start(engine, &path, format, limit).map_err(record_error)
 }
@@ -798,6 +820,11 @@ pub(crate) fn recording_target(
         path = dir.join(path);
     }
     Ok((path, format))
+}
+
+/// Errore se `raw` esce dalla cartella delle registrazioni (modalità LAN).
+pub(crate) fn confined(raw: &str) -> Result<(), ErrorData> {
+    access::relative_only(std::path::Path::new(raw)).map_err(invalid)
 }
 
 fn record_error(err: std::io::Error) -> ErrorData {
@@ -1057,6 +1084,7 @@ mod tests {
             source: "simulator",
             addr: SocketAddr::from(([127, 0, 0, 1], 6022)),
             recorder: Arc::new(Mutex::new(None)),
+            remote: None,
         }
     }
 
@@ -1073,6 +1101,37 @@ mod tests {
             .build()
             .unwrap()
             .block_on(future)
+    }
+
+    #[test]
+    fn in_lan_la_registrazione_resta_nella_cartella() {
+        let st = state();
+        let remote = RemoteAccess::new(None);
+        let mut slot = None;
+        for path in ["/tmp/h6022-fuori.csv", "../fuori.csv"] {
+            let params = RecordParams {
+                path: path.into(),
+                format: None,
+                max_frames: Some(1),
+                max_seconds: None,
+            };
+            let err = begin_recording(&mut slot, &st.engine, params, Some(&remote)).unwrap_err();
+            assert!(err.message.contains("relativo"), "{path}: {}", err.message);
+        }
+        assert!(slot.is_none());
+        let exhausted = RemoteAccess {
+            quota_bytes: 0,
+            ..RemoteAccess::new(None)
+        };
+        let params = RecordParams {
+            path: "dentro.csv".into(),
+            format: None,
+            max_frames: Some(1),
+            max_seconds: None,
+        };
+        let err = begin_recording(&mut slot, &st.engine, params, Some(&exhausted)).unwrap_err();
+        assert!(err.message.contains("quota"), "{}", err.message);
+        st.engine.shutdown().unwrap();
     }
 
     #[test]

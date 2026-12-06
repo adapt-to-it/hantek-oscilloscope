@@ -3,6 +3,21 @@
 Changes in each release of Hantek Oscilloscope. The installers are on the
 [Releases](https://github.com/adapt-to-it/hantek-oscilloscope/releases) page.
 
+## Unreleased
+
+### Added
+- `h6022 serve --lan`: the MCP and WebSocket server can be reached from other computers on the
+  local network, for example a Raspberry Pi with the oscilloscope and a PC with the agent.
+  Clients on other computers send a token (`--token` or `H6022_TOKEN`). Their files stay
+  inside `~/h6022-recordings`, up to a quota (`--quota-mb`, 2048 MB by default). Without
+  `--lan` the server stays on `127.0.0.1`. Part of #13.
+- Python client: `frames(..., token=...)` for a server started with a token.
+
+### Security
+- The server checks the `Host` and `Origin` headers on every route, `/ws` and `/health`
+  included, and not only on `/mcp`: a website opened in a browser can no longer read the
+  WebSocket stream through DNS rebinding.
+
 ## 0.2.6
 
 ### Fixed

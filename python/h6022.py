@@ -70,8 +70,12 @@ def frames(
     url: str = "ws://127.0.0.1:6022/ws",
     max_fps: int = 30,
     count: int | None = None,
+    token: str | None = None,
 ) -> Iterator[Frame]:
-    """Riceve frame dal server. Si ferma dopo `count` frame, se indicato."""
+    """Riceve frame dal server. Si ferma dopo `count` frame, se indicato.
+
+    `token` serve con un server avviato con `h6022 serve --lan --token ...` (o H6022_TOKEN).
+    """
     from websockets.sync.client import connect
 
     if not 1 <= max_fps <= 120:
@@ -85,7 +89,8 @@ def frames(
     full_url = urlunsplit(parts._replace(query=query))
 
     received = 0
-    with connect(full_url) as ws:
+    headers = {"Authorization": f"Bearer {token}"} if token else None
+    with connect(full_url, additional_headers=headers) as ws:
         while count is None or received < count:
             message = ws.recv()
             if isinstance(message, str):

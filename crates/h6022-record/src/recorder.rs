@@ -50,7 +50,8 @@ impl Recorder {
         let thread = {
             let progress = Arc::clone(&progress);
             let stop = Arc::clone(&stop);
-            thread::spawn(move || run(writer, frames, limit, &stop, &progress))
+            let path = path.to_path_buf();
+            thread::spawn(move || run(writer, frames, limit, &path, &stop, &progress))
         };
         Ok(Recorder {
             path: path.to_path_buf(),
@@ -104,6 +105,7 @@ fn run(
     mut writer: Box<dyn FrameWriter>,
     frames: Receiver<Arc<Frame>>,
     limit: RecordLimit,
+    path: &Path,
     stop: &AtomicBool,
     progress: &Mutex<Progress>,
 ) -> Box<dyn FrameWriter> {
@@ -121,7 +123,16 @@ fn run(
         }
         match frames.recv_timeout(POLL) {
             Ok(frame) => match writer.write_frame(&frame) {
-                Ok(()) => lock(progress).frames += 1,
+                Ok(()) => {
+                    lock(progress).frames += 1;
+                    // Dimensione su disco: i buffer dello scrittore la fanno restare indietro
+                    // di poco, il limite resta comunque superato al massimo di un frame.
+                    if let Some(max) = limit.max_bytes
+                        && std::fs::metadata(path).is_ok_and(|m| m.len() >= max)
+                    {
+                        break;
+                    }
+                }
                 Err(err) => {
                     lock(progress).error = Some(err.to_string());
                     break;
@@ -158,6 +169,7 @@ mod tests {
         let limit = RecordLimit {
             max_frames: Some(3),
             max_seconds: None,
+            max_bytes: None,
         };
         let recorder = Recorder::start(&engine, &path, Format::Csv, limit).unwrap();
         let deadline = Instant::now() + Duration::from_secs(10);
@@ -172,6 +184,40 @@ mod tests {
         assert!(recorder.status().error.is_none());
         let summary = recorder.stop().unwrap();
         assert_eq!(summary.frames, 3);
+        engine.shutdown().unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn si_ferma_al_limite_di_byte() {
+        let dir = scratch("recorder-bytes");
+        let path = dir.join("rec.csv");
+        let engine = Engine::start(
+            Box::new(SimulatedSource::bench_default()),
+            config(TriggerMode::Roll, true, 1000),
+        )
+        .unwrap();
+        let limit = RecordLimit {
+            max_bytes: Some(50_000),
+            ..RecordLimit::default()
+        };
+        let recorder = Recorder::start(&engine, &path, Format::Csv, limit).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while recorder.status().running {
+            assert!(
+                Instant::now() < deadline,
+                "la registrazione non si è fermata al limite di byte"
+            );
+            thread::sleep(Duration::from_millis(10));
+        }
+        let frames = recorder.status().frames;
+        recorder.stop().unwrap();
+        let size = std::fs::metadata(&path).unwrap().len();
+        // Un frame CSV da 1000 campioni su due canali occupa ben meno di 100 kB.
+        assert!(
+            (50_000..150_000).contains(&size),
+            "{size} byte dopo {frames} frame"
+        );
         engine.shutdown().unwrap();
         std::fs::remove_dir_all(&dir).unwrap();
     }
