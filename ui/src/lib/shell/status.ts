@@ -30,6 +30,8 @@ export function mcpChip(server: string): Badge {
     return { text: tr('mcpAddress', { indirizzo: server.slice(MCP_ADDRESS_PREFIX.length) }), color: '#3fd68a' }
   }
   if (server === 'MCP disattivato') return { text: tr('mcpOff'), color: '#9aa3af' }
+  if (server === 'MCP disattivato in modalità remota') return { text: tr('mcpOffRemote'), color: '#9aa3af' }
+  if (server === 'MCP disattivato: nessuna sorgente') return { text: tr('mcpOffNoSource'), color: '#9aa3af' }
   const reason = server.startsWith(MCP_ERROR_PREFIX) ? server.slice(MCP_ERROR_PREFIX.length) : server
   return { text: tr('mcpError', { motivo: reason }), color: '#ff7a6b' }
 }

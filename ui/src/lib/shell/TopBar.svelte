@@ -108,7 +108,7 @@
           <div style="display:flex;flex-wrap:wrap;gap:8px;border-top:1px solid #20262e;padding-top:10px">
             {#if status?.source === 'remote'}
               <button class="btn" onclick={() => command(useSimulator)}>{tr('simulator')}</button>
-              <button class="btn" onclick={() => command(disconnectRemote)}>{tr('deviceDisconnect')}</button>
+              <button class="btn" onclick={() => { devOpen = false; command(disconnectRemote) }}>{tr('deviceDisconnect')}</button>
               <button class="btn" onclick={() => { devOpen = false; recordingsOpen = true }}>{tr('deviceRecordings')}</button>
             {:else}
               <button class="btn" onclick={() => { devOpen = false; remoteOpen = true }}>{tr('deviceConnectRemote')}</button>

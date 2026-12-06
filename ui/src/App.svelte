@@ -36,6 +36,7 @@
   import Footer from './lib/shell/Footer.svelte'
   import HelpLayer from './lib/help/HelpLayer.svelte'
   import { nextMode, shortcutFor, toggleCommand, type RunCommand } from './lib/shell/keys'
+  import { pushFps, type FpsSample } from './lib/shell/fps'
 
   const STATUS_INTERVAL_MS = 500
   const ERROR_MS = 5000
@@ -103,7 +104,8 @@
   let noticeTimer: ReturnType<typeof setTimeout> | undefined
 
   let errorTimer: ReturnType<typeof setTimeout> | undefined
-  let lastPoll = 0
+  /** Campioni (istante, frame) degli ultimi 2 s: i frame/s si calcolano su tutta la finestra. */
+  const fpsWindow: FpsSample[] = []
 
   function showError(message: string) {
     errorMsg = message
@@ -315,11 +317,7 @@
   async function refreshStatus() {
     try {
       const next = await api.getStatus()
-      const now = performance.now()
-      if (status && now > lastPoll) {
-        fps = Math.max(0, next.frames - status.frames) * (1000 / (now - lastPoll))
-      }
-      lastPoll = now
+      fps = pushFps(fpsWindow, { t: performance.now(), frames: next.frames, source: next.source })
       status = next
       await syncRecording(next.recording)
       await syncRemote()
@@ -401,6 +399,7 @@
       <div style="position:absolute;inset:0;display:flex;flex-direction:column;overflow:auto">
       {#if view && acq}
         <ControlPanel
+          remote={status?.remote != null}
           {view}
           {acq}
           {display}

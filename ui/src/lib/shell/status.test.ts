@@ -48,6 +48,13 @@ describe('runPill', () => {
 })
 
 describe('mcpChip', () => {
+  it('MCP spento per remoto o senza sorgente: grigio, senza ripetere MCP', () => {
+    for (const server of ['MCP disattivato in modalità remota', 'MCP disattivato: nessuna sorgente']) {
+      const chip = mcpChip(server)
+      expect(chip.color).toBe('#9aa3af')
+      expect(chip.text.match(/MCP/g)).toHaveLength(1)
+    }
+  })
   it('mostra l\'indirizzo senza http:// quando il server è attivo', () => {
     expect(mcpChip('MCP http://127.0.0.1:7878'))
       .toEqual({ text: 'MCP · 127.0.0.1:7878', color: '#3fd68a' })

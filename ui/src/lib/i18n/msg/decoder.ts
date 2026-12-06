@@ -47,6 +47,7 @@ export const tr = translator({
     exportFrames: 'Esporta frame',
     savedExport: 'Salvato {name} ({size})',
     filesIn: 'I file vanno in {dir}',
+    filesInRemote: 'In remoto le registrazioni arrivano nella cartella Download di questo computer',
   },
   en: {
     off: 'Off',
@@ -93,6 +94,7 @@ export const tr = translator({
     exportFrames: 'Export frames',
     savedExport: 'Saved {name} ({size})',
     filesIn: 'Files are saved in {dir}',
+    filesInRemote: 'When remote, recordings are downloaded to this computer\'s Downloads folder',
   },
   fr: {
     off: 'Désactivé',
@@ -139,6 +141,7 @@ export const tr = translator({
     exportFrames: 'Exporter les images',
     savedExport: 'Enregistré {name} ({size})',
     filesIn: 'Les fichiers vont dans {dir}',
+    filesInRemote: 'À distance, les enregistrements arrivent dans le dossier Téléchargements de cet ordinateur',
   },
   es: {
     off: 'Apagado',
@@ -185,6 +188,7 @@ export const tr = translator({
     exportFrames: 'Exportar frames',
     savedExport: 'Guardado {name} ({size})',
     filesIn: 'Los archivos se guardan en {dir}',
+    filesInRemote: 'En remoto, las grabaciones llegan a la carpeta Descargas de este equipo',
   },
   de: {
     off: 'Aus',
@@ -231,5 +235,6 @@ export const tr = translator({
     exportFrames: 'Frames exportieren',
     savedExport: '{name} gespeichert ({size})',
     filesIn: 'Dateien werden in {dir} gespeichert',
+    filesInRemote: 'Im Fernbetrieb landen Aufnahmen im Download-Ordner dieses Computers',
   },
 })

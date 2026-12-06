@@ -37,6 +37,13 @@ pub const DISPLAY_INTERVAL_MS: u64 = 16;
 /// insieme lascerebbero un collegamento sostituito senza chiuderlo.
 static SOURCE_SWAP: Mutex<()> = Mutex::new(());
 
+/// Il lock non protegge dati: un panico in un cambio di sorgente non deve bloccare i successivi.
+fn swap_lock() -> std::sync::MutexGuard<'static, ()> {
+    SOURCE_SWAP
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Status {
@@ -449,7 +456,12 @@ fn finish_remote_recording(
                 remote::delete_recording(&target, &name)
             });
         match outcome {
-            Ok(()) => set_download(&download, &name, bytes, bytes, None),
+            Ok(()) => {
+                set_download(&download, &name, bytes, bytes, None);
+                // Il 100 % resta visibile per poco, poi il badge sparisce.
+                thread::sleep(DOWNLOAD_BADGE_HOLD);
+                clear_finished_download(&download);
+            }
             Err(e) => {
                 let mut guard = download.lock().unwrap();
                 if let Some(status) = guard.as_mut() {
@@ -524,7 +536,7 @@ pub fn save_png(png: Vec<u8>) -> Result<String, String> {
 /// Refuse se una registrazione è in corso.
 #[tauri::command(async)]
 pub fn use_simulator(state: State<'_, AppState>) -> Result<(), String> {
-    let _swap = SOURCE_SWAP.lock().unwrap();
+    let _swap = swap_lock();
     ensure_not_recording(&state)?;
     let config = state.engine().config();
     detach(&state);
@@ -545,7 +557,7 @@ pub fn use_simulator(state: State<'_, AppState>) -> Result<(), String> {
 /// Refuse se una registrazione è in corso.
 #[tauri::command(async)]
 pub fn retry_device(state: State<'_, AppState>) -> Result<(), String> {
-    let _swap = SOURCE_SWAP.lock().unwrap();
+    let _swap = swap_lock();
     ensure_not_recording(&state)?;
     let source = HardwareSource::open().map_err(|e| e.to_string())?;
     let firmware = source.firmware_version();
@@ -579,7 +591,7 @@ pub fn connect_remote(
         port,
         token: token.filter(|t| !t.is_empty()),
     };
-    let _swap = SOURCE_SWAP.lock().unwrap();
+    let _swap = swap_lock();
     ensure_not_recording(&state)?;
     let link = Arc::new(remote::connect(&target)?);
     let engine = link.engine();
@@ -594,12 +606,13 @@ pub fn connect_remote(
 /// Refuse se una registrazione è in corso.
 #[tauri::command(async)]
 pub fn disconnect_remote(state: State<'_, AppState>) -> Result<(), String> {
-    let _swap = SOURCE_SWAP.lock().unwrap();
+    let _swap = swap_lock();
     ensure_not_recording(&state)?;
     let config = state.engine().config();
     detach(&state);
     *state.previous_mode.lock().unwrap() = None;
     install_idle(&state, config);
+    clear_finished_download(&state.download);
     Ok(())
 }
 
@@ -677,6 +690,20 @@ fn remote_name(path: &str, millis: u128) -> String {
     format!("app-{millis}.{ext}")
 }
 
+/// Per quanto resta il badge dopo un download riuscito.
+const DOWNLOAD_BADGE_HOLD: Duration = Duration::from_secs(4);
+
+/// Toglie il badge di un download finito o fallito; uno in corso resta.
+fn clear_finished_download(slot: &Mutex<Option<DownloadStatus>>) {
+    let mut guard = slot.lock().unwrap();
+    if guard
+        .as_ref()
+        .is_some_and(|d| d.error.is_some() || d.done >= d.total)
+    {
+        *guard = None;
+    }
+}
+
 fn set_download(
     slot: &Mutex<Option<DownloadStatus>>,
     name: &str,
@@ -711,6 +738,20 @@ mod tests {
             remote,
             download: None,
         }
+    }
+
+    #[test]
+    fn badge_del_download_sparisce_solo_a_download_finito_o_fallito() {
+        let slot = Mutex::new(None);
+        set_download(&slot, "a.npy", 10, 100, None);
+        clear_finished_download(&slot);
+        assert!(slot.lock().unwrap().is_some(), "in corso: resta");
+        set_download(&slot, "a.npy", 100, 100, None);
+        clear_finished_download(&slot);
+        assert!(slot.lock().unwrap().is_none(), "finito: sparisce");
+        set_download(&slot, "a.npy", 10, 100, Some("collegamento perso".into()));
+        clear_finished_download(&slot);
+        assert!(slot.lock().unwrap().is_none(), "fallito: sparisce");
     }
 
     #[test]

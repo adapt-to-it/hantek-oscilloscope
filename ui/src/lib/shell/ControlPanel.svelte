@@ -30,9 +30,11 @@
     /** Stato della registrazione: il badge di Strumenti segnala una registrazione in corso. */
     recording: RecordingView | null
     onrecording: (r: RecordingView | null) => void
+    /** Collegato a un server remoto. */
+    remote?: boolean
   }
 
-  let { view, acq, display, decoder, tools, onchange, onacq, ondisplay, ondecoder, ontools, info, recording, onrecording }: Props = $props()
+  let { view, acq, display, decoder, tools, onchange, onacq, ondisplay, ondecoder, ontools, info, recording, onrecording, remote = false }: Props = $props()
 
   type TabId = 'controls' | 'decoder' | 'tools'
 
@@ -167,6 +169,6 @@
       <DecoderSection {decoder} {ondecoder} />
     </div>
   {:else}
-    <ToolsTab {view} {decoder} {tools} {ontools} {recording} {onrecording} mode={display.mode} />
+    <ToolsTab {view} {decoder} {tools} {ontools} {recording} {onrecording} {remote} mode={display.mode} />
   {/if}
 </div>

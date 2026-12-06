@@ -134,8 +134,13 @@ struct Link {
 
 /// Verifica `/health` (token, versione), apre `/link`, attende `Hello` e avvia il thread del link.
 pub fn connect(target: &RemoteTarget) -> Result<RemoteLink, String> {
-    let runtime = new_runtime()?;
-    let opened = off_runtime(|| runtime.block_on(handshake(target)))?;
+    // Runtime creato e, se l'handshake fallisce, distrutto fuori dal runtime del comando:
+    // distruggerlo in un contesto async manda tokio in panico.
+    let (runtime, opened) = off_runtime(|| {
+        let runtime = new_runtime()?;
+        let opened = runtime.block_on(handshake(target))?;
+        Ok::<_, String>((runtime, opened))
+    })?;
     let (engine, driver) = Engine::driven(opened.status.config);
     let state = Arc::new(Mutex::new(LinkState {
         connected: true,
@@ -742,6 +747,52 @@ mod tests {
     use h6022_view::settings::ViewSettings;
 
     use super::*;
+
+    #[test]
+    fn server_che_accetta_ma_non_risponde_fallisce_entro_pochi_secondi() {
+        // Accetta il TCP e tiene aperte le connessioni senza rispondere, come un firewall in attesa.
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        thread::spawn(move || {
+            let mut held = Vec::new();
+            for stream in listener.incoming() {
+                held.push(stream);
+            }
+        });
+        let target = RemoteTarget {
+            host: "127.0.0.1".into(),
+            port,
+            token: Some("x".into()),
+        };
+        let start = Instant::now();
+        let err = connect(&target).err().expect("deve fallire");
+        assert_eq!(err, UNREACHABLE);
+        assert!(
+            start.elapsed() < Duration::from_secs(4),
+            "{:?}",
+            start.elapsed()
+        );
+    }
+
+    #[test]
+    fn collegamento_fallito_dentro_un_runtime_restituisce_errore_senza_panico() {
+        // I comandi Tauri `async` girano dentro un runtime tokio: lì il runtime del link
+        // non va distrutto, altrimenti tokio va in panico e la Promise della UI resta appesa.
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        drop(listener);
+        let target = RemoteTarget {
+            host: "127.0.0.1".into(),
+            port,
+            token: None,
+        };
+        let outer = tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let result = outer.block_on(async { connect(&target).map(|_| ()) });
+        assert_eq!(result, Err(UNREACHABLE.to_string()));
+    }
 
     fn wait_for(mut cond: impl FnMut() -> bool) {
         let until = Instant::now() + Duration::from_secs(5);

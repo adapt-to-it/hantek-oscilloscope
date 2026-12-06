@@ -28,8 +28,9 @@ use crate::{AppState, RecorderSlot};
 
 /// Intervallo con cui si costruisce lo stato per decidere se mandare `Status`.
 const STATUS_TICK: Duration = Duration::from_millis(100);
-/// Uno `Status` almeno ogni secondo, anche senza cambiamenti (statistiche).
-const STATUS_EVERY: Duration = Duration::from_secs(1);
+/// Uno `Status` almeno ogni 250 ms, anche senza cambiamenti: il client ricava i frame/s dalle
+/// statistiche e le interroga ogni 500 ms.
+const STATUS_EVERY: Duration = Duration::from_millis(250);
 /// Al massimo 60 frame al secondo.
 const FRAME_TICK: Duration = Duration::from_micros(16_667);
 
