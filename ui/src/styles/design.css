@@ -9,6 +9,7 @@ body{margin:0;background:#0b0d10;font-family:'Instrument Sans',system-ui,sans-se
 ::-webkit-scrollbar-corner{background:transparent}
 button{font:inherit;color:inherit;cursor:pointer}
 h2,h3{margin:0}
+[role=slider],canvas{-webkit-user-select:none;user-select:none}
 .mono{font-family:'JetBrains Mono',ui-monospace,monospace;font-variant-numeric:tabular-nums}
 .card{background:#12151a;border:1px solid #232932;border-radius:12px}
 .btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;height:38px;padding:0 14px;border-radius:8px;border:1px solid #2a313b;background:#181c22;font-size:14px;font-weight:600;white-space:nowrap}

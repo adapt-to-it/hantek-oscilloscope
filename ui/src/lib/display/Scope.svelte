@@ -156,6 +156,7 @@
   }
 
   function startDrag(e: PointerEvent, d: Drag): void {
+    e.preventDefault()
     drag = d
     const el = e.currentTarget as HTMLElement
     el.setPointerCapture(e.pointerId)
@@ -195,6 +196,7 @@
   }
 
   function startCursorDrag(e: PointerEvent, key: CursorKey): void {
+    e.preventDefault()
     cursorDrag = key
     const el = e.currentTarget as HTMLElement
     el.setPointerCapture(e.pointerId)
@@ -377,7 +379,7 @@
 </script>
 
 <section class="card" style="flex:1;min-height:300px;display:flex;flex-direction:column;overflow:hidden;background:#06080a">
-  <div bind:this={plot} data-help="scope" role="presentation" onpointermove={trackPointer} onpointerleave={() => (pointer = null)} style="position:relative;flex:1;min-height:240px;overflow:hidden;cursor:crosshair">
+  <div bind:this={plot} data-help="scope" role="presentation" onpointermove={trackPointer} onpointerleave={() => (pointer = null)} style="position:relative;flex:1;min-height:240px;overflow:hidden;cursor:crosshair;user-select:none;-webkit-user-select:none">
     <canvas bind:this={canvas} style="position:absolute;left:0;top:0;width:100%;height:100%;display:block"></canvas>
 
     {#if hoverReading}
