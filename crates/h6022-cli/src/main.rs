@@ -224,7 +224,18 @@ fn run() -> Result<()> {
     {
         bail!("--trigger-source 2 richiede --channels 2");
     }
-    let target = target::Target::from_env(port)?;
+    // H6022_HOST vale solo per i comandi che il server sa servire: `serve`, `bench`, `eeprom`
+    // e la simulazione restano locali anche se la variabile è rimasta impostata.
+    let follows_host = match &cli.command {
+        Command::Info | Command::Capture { .. } => true,
+        Command::Measure(args) => !args.sim,
+        _ => false,
+    };
+    let target = if follows_host {
+        target::Target::from_env(port)?
+    } else {
+        target::Target::local(port)
+    };
     let routed = routed::server_listening(target.addr);
     let uses_server = !matches!(
         cli.command,

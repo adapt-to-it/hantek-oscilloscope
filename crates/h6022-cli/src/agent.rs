@@ -74,7 +74,11 @@ pub fn command(tools: &[Tool]) -> Command {
 /// Sottocomando di un singolo strumento: un'opzione per proprietà dello schema.
 fn tool_command(tool: &Tool) -> Command {
     let required = tool.input_schema.get("required").and_then(Value::as_array);
+    // Accetta anche il nome MCP originale (`device_status`), come lo scrive un agente.
     let mut command = Command::new(kebab(&tool.name));
+    if tool.name.contains('_') {
+        command = command.alias(tool.name.to_string());
+    }
     if let Some(about) = tool.description.as_deref() {
         command = command.about(about.to_owned());
     }
@@ -291,6 +295,15 @@ mod tests {
         let matches = command(&tools).try_get_matches_from(cli.to_vec()).unwrap();
         let (_, sub) = matches.subcommand().unwrap();
         arguments(&tools[0], sub).unwrap()
+    }
+
+    #[test]
+    fn nome_mcp_con_trattino_basso_accettato() {
+        let tools = [demo_tool()];
+        let matches = command(&tools)
+            .try_get_matches_from(["tool", "demo_tool", "--path", "a.csv"])
+            .unwrap();
+        assert_eq!(matches.subcommand_name(), Some("demo-tool"));
     }
 
     #[test]

@@ -8,7 +8,9 @@ Changes in each release of Hantek Oscilloscope. The installers are on the
 ### Added
 - `--host` and `--token` (or `H6022_HOST` and `H6022_TOKEN`) for `h6022 tool` and `h6022 mcp-proxy`,
   and the same variables for `info` and `measure`, to drive an `h6022 serve --lan` on another
-  computer. Part of #13.
+  computer. `serve`, `bench`, `eeprom` and `measure --sim` ignore `H6022_HOST`. Part of #13.
+- `h6022 tool` accepts the MCP tool names as written by agents (`device_status`) as well as
+  `device-status`.
 
 ## 0.2.8
 

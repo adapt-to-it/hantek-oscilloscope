@@ -226,7 +226,8 @@ port.
 To drive an `h6022 serve --lan` on another computer, pass `--host <address>` and
 `--token <secret>` (or set `H6022_HOST` and `H6022_TOKEN`) to `h6022 tool` and `h6022 mcp-proxy`;
 `info` and `measure` read `H6022_HOST` and `H6022_TOKEN` too. A remote host disables the automatic
-server start, and `capture` is not available there (use `h6022 tool snapshot`).
+server start, and `capture` is not available there (use `h6022 tool snapshot`). Tool names
+work with either a dash or an underscore: `h6022 tool device-status` or `device_status`.
 
 ### MCP, for every other client
 
