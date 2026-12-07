@@ -16,7 +16,7 @@ pub fn write_vcd<W: Write>(
 ) -> io::Result<()> {
     check_traces(traces)?;
     if traces.len() + 1 > 94 {
-        return Err(invalid("troppi segnali per gli identificativi VCD"));
+        return Err(invalid("too many signals for the VCD identifiers"));
     }
     let sample_rate = traces.first().map_or(1.0, |(_, t)| t.sample_rate);
     let t0 = traces.first().map_or(0.0, |(_, t)| t.t0);
@@ -77,10 +77,10 @@ pub fn write_vcd<W: Write>(
 /// e `logic-1-1` (un byte per campione, bit k = traccia k). Si apre con PulseView.
 pub fn write_sigrok<W: Write>(mut out: W, traces: &[(&str, &LogicTrace)]) -> io::Result<()> {
     if traces.is_empty() {
-        return Err(invalid("nessuna traccia da esportare"));
+        return Err(invalid("no trace to export"));
     }
     if traces.len() > 8 {
-        return Err(invalid("sigrok supporta al massimo 8 tracce"));
+        return Err(invalid("sigrok supports at most 8 traces"));
     }
     check_traces(traces)?;
     let first = traces[0].1;
@@ -204,13 +204,13 @@ fn check_traces(traces: &[(&str, &LogicTrace)]) -> io::Result<()> {
         return Ok(());
     };
     if !(first.sample_rate.is_finite() && first.sample_rate > 0.0) {
-        return Err(invalid("frequenza di campionamento non valida"));
+        return Err(invalid("invalid sample rate"));
     }
     if traces
         .iter()
         .any(|(_, t)| t.sample_rate != first.sample_rate || t.len != first.len)
     {
-        return Err(invalid("tracce con frequenza o lunghezza diverse"));
+        return Err(invalid("traces with different rate or length"));
     }
     Ok(())
 }

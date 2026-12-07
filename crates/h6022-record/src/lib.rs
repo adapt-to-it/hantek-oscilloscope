@@ -69,7 +69,7 @@ pub fn recordings_dir() -> io::Result<PathBuf> {
         })?;
     let dir = PathBuf::from(home).join("h6022-recordings");
     std::fs::create_dir_all(&dir)
-        .map_err(|e| io::Error::new(e.kind(), format!("cartella {}: {e}", dir.display())))?;
+        .map_err(|e| io::Error::new(e.kind(), format!("directory {}: {e}", dir.display())))?;
     Ok(dir)
 }
 

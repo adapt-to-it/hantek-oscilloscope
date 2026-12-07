@@ -163,11 +163,11 @@ impl AcquisitionSettings {
     pub fn apply(&self, config: &mut EngineConfig) -> Result<(), String> {
         for p in self.probe {
             if p != 1.0 && p != 10.0 {
-                return Err(format!("sonda non valida: {p} (ammesse 1 e 10)"));
+                return Err(format!("invalid probe: {p} (allowed: 1 and 10)"));
             }
         }
         if !(0.0..=1.0).contains(&self.pretrigger) {
-            return Err(format!("pretrigger fuori da 0..=1: {}", self.pretrigger));
+            return Err(format!("pretrigger outside 0..=1: {}", self.pretrigger));
         }
         let source = match self.trigger_source {
             1 => Channel::Ch1,
@@ -178,8 +178,8 @@ impl AcquisitionSettings {
                 ));
             }
         };
-        check_finite("livello di trigger", f64::from(self.trigger_level))?;
-        check_non_negative("isteresi", f64::from(self.hysteresis))?;
+        check_finite("trigger level", f64::from(self.trigger_level))?;
+        check_non_negative("hysteresis", f64::from(self.hysteresis))?;
         check_non_negative("holdoff", self.holdoff)?;
         let kind = trigger_kind(&self.trigger)?;
 
@@ -369,9 +369,9 @@ fn trigger_kind(spec: &TriggerSpec) -> Result<TriggerKind, String> {
             ch2,
             other_level,
         } => {
-            check_finite("livello dell'altro canale", f64::from(*other_level))?;
+            check_finite("level of the other channel", f64::from(*other_level))?;
             if *ch1 == CondName::Ignore && *ch2 == CondName::Ignore {
-                return Err("trigger logico: serve una condizione su almeno un canale".into());
+                return Err("logic trigger: needs a condition on at least one channel".into());
             }
             TriggerKind::Logic {
                 op: match op {
@@ -388,8 +388,8 @@ fn trigger_kind(spec: &TriggerSpec) -> Result<TriggerKind, String> {
             other_level,
             delay,
         } => {
-            check_finite("livello dell'altro canale", f64::from(*other_level))?;
-            check_non_negative("ritardo", *delay)?;
+            check_finite("level of the other channel", f64::from(*other_level))?;
+            check_non_negative("delay", *delay)?;
             TriggerKind::Sequence {
                 slope_a: slope_from(*slope_a),
                 slope_b: slope_from(*slope_b),
@@ -438,18 +438,18 @@ fn width_spec(condition: WidthCondition) -> WidthSpec {
 }
 
 fn width_condition(width: &WidthSpec) -> Result<WidthCondition, String> {
-    check_non_negative("durata a", width.a)?;
-    check_non_negative("durata b", width.b)?;
+    check_non_negative("duration a", width.a)?;
+    check_non_negative("duration b", width.b)?;
     match width.op.as_str() {
         "less" => Ok(WidthCondition::LessThan(width.a)),
         "greater" => Ok(WidthCondition::GreaterThan(width.a)),
         "within" | "outside" if width.b <= width.a => Err(format!(
-            "durata {}: b ({}) deve essere maggiore di a ({})",
+            "duration {}: b ({}) must be greater than a ({})",
             width.op, width.b, width.a
         )),
         "within" => Ok(WidthCondition::Within(width.a, width.b)),
         "outside" => Ok(WidthCondition::Outside(width.a, width.b)),
-        other => Err(format!("operatore di durata sconosciuto: {other}")),
+        other => Err(format!("unknown duration operator: {other}")),
     }
 }
 
@@ -457,7 +457,7 @@ fn check_finite(nome: &str, valore: f64) -> Result<(), String> {
     if valore.is_finite() {
         Ok(())
     } else {
-        Err(format!("{nome} non finito: {valore}"))
+        Err(format!("{nome} is not finite: {valore}"))
     }
 }
 
@@ -473,8 +473,8 @@ fn check_non_negative(nome: &str, valore: f64) -> Result<(), String> {
 
 /// Fascia `low..high` in volt: entrambi finiti e `high` maggiore di `low`.
 fn check_band(nome: &str, low: f32, high: f32) -> Result<(), String> {
-    check_finite(&format!("{nome}: livello basso"), f64::from(low))?;
-    check_finite(&format!("{nome}: livello alto"), f64::from(high))?;
+    check_finite(&format!("{nome}: low level"), f64::from(low))?;
+    check_finite(&format!("{nome}: high level"), f64::from(high))?;
     if high <= low {
         return Err(format!(
             "{nome}: alto ({high}) deve essere maggiore di basso ({low})"
@@ -738,7 +738,7 @@ mod tests {
         });
         settings.probe[0] = 5.0;
         let err = settings.apply(&mut base()).unwrap_err();
-        assert!(err.starts_with("sonda non valida"), "{err}");
+        assert!(err.starts_with("invalid probe"), "{err}");
     }
 }
 

@@ -14,29 +14,29 @@ pub enum ParityName {
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct DecodeParams {
-    /// uart, i2c, can, onewire, manchester, pwm, servo, ir_nec o ir_rc5.
+    /// uart, i2c, can, onewire, manchester, pwm, servo, ir_nec or ir_rc5.
     pub protocol: String,
-    /// 1 o 2. Per i2c è SCL; SDA è l'altro canale, che richiede la modalità a due canali.
+    /// 1 or 2. For i2c this is SCL; SDA is the other channel, which needs the two-channel mode.
     pub channel: u8,
-    /// Soglia in volt; assente: soglia automatica.
+    /// Threshold in volts; omitted: automatic threshold.
     pub threshold_v: Option<f32>,
-    /// uart: velocità in baud; assente: stima automatica.
+    /// uart: speed in baud; omitted: automatic estimate.
     pub baud: Option<f64>,
-    /// uart: bit di dato, da 5 a 9. Predefinito 8.
+    /// uart: data bits, from 5 to 9. Default 8.
     pub data_bits: Option<u8>,
-    /// uart: parità. Predefinito none.
+    /// uart: parity. Default none.
     pub parity: Option<ParityName>,
-    /// uart: bit di stop, 1, 1.5 o 2. Predefinito 1.
+    /// uart: stop bits, 1, 1.5 or 2. Default 1.
     pub stop_bits: Option<f32>,
-    /// uart e can: linea invertita. Predefinito false.
+    /// uart and can: inverted line. Default false.
     pub inverted: Option<bool>,
-    /// can: velocità in bit al secondo, obbligatoria.
+    /// can: speed in bits per second, required.
     pub bitrate: Option<f64>,
-    /// manchester: periodo di bit in secondi; assente: stima automatica.
+    /// manchester: bit period in seconds; omitted: automatic estimate.
     pub bit_period_s: Option<f64>,
-    /// manchester: convenzione IEEE. Predefinito true.
+    /// manchester: IEEE convention. Default true.
     pub ieee: Option<bool>,
-    /// Numero massimo di annotazioni restituite, da 1 a 5000. Predefinito 200.
+    /// Maximum number of annotations returned, from 1 to 5000. Default 200.
     pub max_annotations: Option<usize>,
 }
 
@@ -44,13 +44,13 @@ pub struct DecodeParams {
 pub struct AnnotationView {
     pub start_s: f64,
     pub end_s: f64,
-    /// Categoria breve: data, start, stop, address, ack, nack, error e altre.
+    /// Short category: data, start, stop, address, ack, nack, error and others.
     pub kind: String,
-    /// Testo da mostrare, per esempio "0x41 'A'".
+    /// Text to show, for example "0x41 'A'".
     pub text: String,
-    /// Valore numerico, se c'è.
+    /// Numeric value, if any.
     pub value: Option<u64>,
-    /// Vero per errori di framing, parità, CRC o temporizzazione.
+    /// True for framing, parity, CRC or timing errors.
     pub error: bool,
 }
 
@@ -59,49 +59,49 @@ pub struct DecodeView {
     pub protocol: String,
     pub channel: u8,
     pub annotations: Vec<AnnotationView>,
-    /// Vero se le annotazioni sono più di `max_annotations`.
+    /// True if there are more annotations than `max_annotations`.
     pub truncated: bool,
-    /// Riepilogo in inglese dei byte decodificati e degli errori.
+    /// English summary of the decoded bytes and the errors.
     pub summary: String,
-    /// Byte \"data\" decodificati, per tradurre il riepilogo nei client.
+    /// Decoded \"data\" bytes, so clients can translate the summary.
     #[serde(default)]
     pub byte_count: usize,
-    /// Annotazioni di errore.
+    /// Error annotations.
     #[serde(default)]
     pub error_count: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct ChannelParams {
-    /// 1 o 2.
+    /// 1 or 2.
     pub channel: u8,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct ClassificationView {
-    /// Classe in minuscolo: dc, noise, analog, clock, pwm, serial, burst, other.
+    /// Class in lowercase: dc, noise, analog, clock, pwm, serial, burst, other.
     pub class: String,
-    /// 0..1, quanto i criteri sono rispettati.
+    /// 0..1, how well the criteria are met.
     pub confidence: f32,
-    /// Una frase in inglese con i numeri chiave.
+    /// A sentence in English with the key numbers.
     pub summary: String,
-    /// Identificatore stabile della frase: dc, noise, analog_slow, analog_thd, clock, pwm, serial, burst, other.
+    /// Stable identifier of the sentence: dc, noise, analog_slow, analog_thd, clock, pwm, serial, burst, other.
     #[serde(default)]
     pub code: String,
-    /// Numeri della frase per nome, per tradurla nei client.
+    /// Numbers of the sentence by name, so clients can translate it.
     #[serde(default)]
     pub params: std::collections::BTreeMap<String, f64>,
-    /// Baud stimato, per i segnali seriali.
+    /// Estimated baud, for serial signals.
     pub baud_estimate: Option<f64>,
-    /// Decoder suggeriti, per esempio uart o manchester.
+    /// Suggested decoders, for example uart or manchester.
     pub suggested_decoders: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct SegmentsParams {
-    /// 1 o 2.
+    /// 1 or 2.
     pub channel: u8,
-    /// Pausa minima in secondi che separa due pacchetti; assente: stima automatica.
+    /// Minimum pause in seconds that separates two packets; omitted: automatic estimate.
     pub min_gap_s: Option<f64>,
 }
 
@@ -119,22 +119,22 @@ pub struct SegmentsView {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct PatternParams {
-    /// 1 o 2.
+    /// 1 or 2.
     pub channel: u8,
-    /// Inizio del campione in secondi, nel frame.
+    /// Start of the sample in seconds, within the frame.
     pub start_s: f64,
-    /// Fine del campione in secondi, nel frame.
+    /// End of the sample in seconds, within the frame.
     pub end_s: f64,
-    /// Correlazione minima tra -1 e 1. Predefinito 0.8.
+    /// Minimum correlation between -1 and 1. Default 0.8.
     pub min_score: Option<f32>,
-    /// Numero massimo di match, da 1 a 200. Predefinito 20.
+    /// Maximum number of matches, from 1 to 200. Default 20.
     pub max_matches: Option<usize>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct MatchView {
     pub time_s: f64,
-    /// Correlazione normalizzata tra -1 e 1.
+    /// Normalized correlation between -1 and 1.
     pub score: f32,
 }
 
@@ -152,11 +152,11 @@ pub enum ExportFormatName {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct ExportParams {
-    /// Percorso assoluto, oppure relativo alla cartella ~/h6022-recordings.
+    /// Absolute path, or relative to the ~/h6022-recordings folder.
     pub path: String,
-    /// vcd o sr. Le annotazioni dei decoder entrano solo nel vcd.
+    /// vcd or sr. Decoder annotations go only into the vcd.
     pub format: ExportFormatName,
-    /// Decoder da includere come annotazioni nel vcd; stessi campi di `decode`.
+    /// Decoder to include as annotations in the vcd; same fields as `decode`.
     pub decode: Option<DecodeParams>,
 }
 

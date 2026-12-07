@@ -252,7 +252,7 @@ impl<T: Transport> Hantek6022<T> {
     /// Frequenza dell'onda quadra di calibrazione sul connettore della sonda, 32 Hz – 100 kHz.
     pub fn set_calibration_frequency(&mut self, hz: u32) -> Result<()> {
         let code = calibration_code(hz).ok_or_else(|| {
-            Error::InvalidArgument(format!("frequenza di calibrazione non supportata: {hz} Hz"))
+            Error::InvalidArgument(format!("unsupported calibration frequency: {hz} Hz"))
         })?;
         self.transport.control_out(req::CAL_FREQ, 0, 0, &[code])
     }

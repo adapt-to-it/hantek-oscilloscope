@@ -53,21 +53,19 @@ impl H6022Mcp {
 
 #[tool_router(router = tool_router)]
 impl H6022Mcp {
-    #[tool(
-        description = "Restituisce stato, contatori, configurazione e registrazione del dispositivo."
-    )]
+    #[tool(description = "Returns the device state, counters, configuration and recording.")]
     pub async fn device_status(&self, ext: Extensions) -> Result<Json<StatusView>, ErrorData> {
         Ok(Json(self.status(&ext)?))
     }
 
-    #[tool(description = "Restituisce la configurazione corrente del motore.")]
+    #[tool(description = "Returns the engine's current configuration.")]
     pub async fn get_config(&self) -> Result<Json<ConfigView>, ErrorData> {
         Ok(Json(config_view(&self.state.engine.config())))
     }
 
     #[tool(
-        description = "Modifica la configurazione; i campi assenti restano invariati. \
-        Sopra i 45 MB/s la risposta contiene warning: il record deve stare in un segmento continuo."
+        description = "Changes the configuration; omitted fields stay unchanged. \
+        Above 45 MB/s the response contains a warning: the record must fit in one continuous segment."
     )]
     pub async fn set_config(
         &self,
@@ -80,7 +78,7 @@ impl H6022Mcp {
 
         if let Some(hz) = patch.sample_rate_hz {
             if !(hz.is_finite() && hz > 0.0) {
-                return Err(invalid("sample_rate_hz deve essere positiva"));
+                return Err(invalid("sample_rate_hz must be positive"));
             }
             cfg.acquisition.sample_rate = SampleRate::nearest(hz);
         }
@@ -124,7 +122,7 @@ impl H6022Mcp {
         ];
         if kinds.iter().filter(|&&set| set).count() > 1 {
             return Err(invalid(
-                "usa uno solo tra trigger_slope, trigger_logic e trigger_sequence",
+                "use only one of trigger_slope, trigger_logic and trigger_sequence",
             ));
         }
         if let Some(s) = patch.trigger_slope {
@@ -148,7 +146,7 @@ impl H6022Mcp {
         if cfg.acquisition.mode == ChannelMode::Single
             && (touches_ch2 || cfg.trigger.source == Channel::Ch2)
         {
-            return Err(invalid("CH2 non attivo con un solo canale"));
+            return Err(invalid("CH2 is not active with a single channel"));
         }
         if cfg.acquisition.mode == ChannelMode::Single
             && matches!(
@@ -156,7 +154,7 @@ impl H6022Mcp {
                 TriggerKind::Logic { .. } | TriggerKind::Sequence { .. }
             )
         {
-            return Err(invalid("i trigger logic e sequence richiedono due canali"));
+            return Err(invalid("logic and sequence triggers need two channels"));
         }
 
         self.state
@@ -166,22 +164,20 @@ impl H6022Mcp {
         Ok(Json(config_view(&self.state.engine.config())))
     }
 
-    #[tool(description = "Avvia l'acquisizione e restituisce lo stato del dispositivo.")]
+    #[tool(description = "Starts acquisition and returns the device state.")]
     pub async fn run(&self, ext: Extensions) -> Result<Json<StatusView>, ErrorData> {
         self.state.engine.run();
         Ok(Json(self.status(&ext)?))
     }
 
-    #[tool(
-        description = "Ferma la pubblicazione dei frame e restituisce lo stato del dispositivo."
-    )]
+    #[tool(description = "Stops frame publishing and returns the device state.")]
     pub async fn stop(&self, ext: Extensions) -> Result<Json<StatusView>, ErrorData> {
         self.state.engine.pause();
         Ok(Json(self.status(&ext)?))
     }
 
     #[tool(
-        description = "Attende un frame con trigger in modalità singola e restituisce la traccia ridotta."
+        description = "Waits for one triggered frame in single mode and returns the decimated trace."
     )]
     pub async fn capture(
         &self,
@@ -199,7 +195,7 @@ impl H6022Mcp {
         {
             Ok(Some(frame)) => Ok(frame),
             Ok(None) => Err(internal(format!(
-                "nessun trigger entro {} s",
+                "no trigger within {} s",
                 timeout.as_secs_f64()
             ))),
             Err(e) => Err(internal(e.to_string())),
@@ -212,7 +208,7 @@ impl H6022Mcp {
             .map(Json)
     }
 
-    #[tool(description = "Restituisce l'ultimo frame pubblicato come traccia ridotta.")]
+    #[tool(description = "Returns the latest published frame as a decimated trace.")]
     pub async fn snapshot(
         &self,
         params: Parameters<SnapshotParams>,
@@ -224,7 +220,9 @@ impl H6022Mcp {
             .map(Json)
     }
 
-    #[tool(description = "Media le misure su più frame consecutivi per ogni canale.")]
+    #[tool(
+        description = "Averages the measurements over several consecutive frames for each channel."
+    )]
     pub async fn measure(
         &self,
         params: Parameters<MeasureParams>,
@@ -238,7 +236,7 @@ impl H6022Mcp {
             let frames = collect_frames(&rx, n, timeout);
             if frames.len() < n {
                 return Err(internal(format!(
-                    "solo {} frame su {} entro {} s",
+                    "only {} of {} frames within {} s",
                     frames.len(),
                     n,
                     timeout.as_secs_f64()
@@ -277,7 +275,9 @@ impl H6022Mcp {
         .map(Json)
     }
 
-    #[tool(description = "Calcola lo spettro di un canale sull'ultimo frame, con picchi e THD.")]
+    #[tool(
+        description = "Computes the spectrum of a channel on the latest frame, with peaks and THD."
+    )]
     pub async fn spectrum(
         &self,
         params: Parameters<SpectrumParams>,
@@ -312,7 +312,7 @@ impl H6022Mcp {
         .map(Json)
     }
 
-    #[tool(description = "Avvia la registrazione dei frame su disco in un formato csv, npy o wav.")]
+    #[tool(description = "Starts recording frames to disk as csv, npy or wav.")]
     pub async fn start_recording(
         &self,
         params: Parameters<RecordParams>,
@@ -327,17 +327,17 @@ impl H6022Mcp {
         .map(Json)
     }
 
-    #[tool(description = "Ferma la registrazione in corso e restituisce il riepilogo.")]
+    #[tool(description = "Stops the running recording and returns the summary.")]
     pub async fn stop_recording(&self) -> Result<Json<RecordSummaryView>, ErrorData> {
         let taken = self.recorder()?.take();
-        let recorder = taken.ok_or_else(|| invalid("nessuna registrazione attiva"))?;
+        let recorder = taken.ok_or_else(|| invalid("no recording is active"))?;
         // Lo stop aspetta il thread di scrittura e svuota i buffer su disco.
         let summary = offload(move || recorder.stop().map_err(|e| internal(e.to_string()))).await?;
         Ok(Json(record_summary_view(summary)))
     }
 
     #[tool(
-        description = "Classifica il segnale di un canale sull'ultimo frame e suggerisce base dei tempi e portata."
+        description = "Classifies the signal of a channel on the latest frame and suggests timebase and range."
     )]
     pub async fn analyze_signal(
         &self,
@@ -411,14 +411,14 @@ impl H6022Mcp {
         self.state
             .engine
             .latest_frame()
-            .ok_or_else(|| internal("nessun frame disponibile"))
+            .ok_or_else(|| internal("no frame available"))
     }
 
     fn recorder(&self) -> Result<MutexGuard<'_, Option<Recorder>>, ErrorData> {
         self.state
             .recorder
             .lock()
-            .map_err(|_| internal("registrazione non disponibile"))
+            .map_err(|_| internal("recording not available"))
     }
 
     fn set_mode(&self, mode: TriggerMode) -> Result<(), ErrorData> {
@@ -464,7 +464,7 @@ pub(crate) fn channel(number: u8) -> Result<Channel, ErrorData> {
     match number {
         1 => Ok(Channel::Ch1),
         2 => Ok(Channel::Ch2),
-        _ => Err(invalid("canale non valido: usa 1 o 2")),
+        _ => Err(invalid("invalid channel: use 1 or 2")),
     }
 }
 
@@ -472,7 +472,7 @@ fn channel_mode(channels: u8) -> Result<ChannelMode, ErrorData> {
     match channels {
         1 => Ok(ChannelMode::Single),
         2 => Ok(ChannelMode::Dual),
-        _ => Err(invalid("channels deve essere 1 o 2")),
+        _ => Err(invalid("channels must be 1 or 2")),
     }
 }
 
@@ -480,7 +480,7 @@ fn range_from_volts(volts: f32) -> Result<VoltageRange, ErrorData> {
     VoltageRange::all()
         .into_iter()
         .find(|r| (r.half_span_volts() - volts).abs() < 1e-6)
-        .ok_or_else(|| invalid("portata non valida: usa 5, 2.5, 1 o 0.5 V"))
+        .ok_or_else(|| invalid("invalid range: use 5, 2.5, 1 or 0.5 V"))
 }
 
 /// Volt del canale `ch`, convertiti dai codici a ogni chiamata.
@@ -491,7 +491,7 @@ pub(crate) fn wave_of(frame: &Frame, ch: Channel) -> Result<Waveform, ErrorData>
             .ch2
             .as_ref()
             .map(|c| c.volts())
-            .ok_or_else(|| invalid("CH2 non attivo: la modalità ha un solo canale")),
+            .ok_or_else(|| invalid("CH2 is not active: the mode has a single channel")),
     }
 }
 
@@ -506,7 +506,7 @@ fn wave_by_number(frame: &Frame, number: u8) -> Option<Waveform> {
 fn points_of(value: Option<usize>) -> Result<usize, ErrorData> {
     let n = value.unwrap_or(500);
     if n == 0 || n > 5000 {
-        return Err(invalid("points deve essere tra 1 e 5000"));
+        return Err(invalid("points must be between 1 and 5000"));
     }
     Ok(n)
 }
@@ -514,7 +514,7 @@ fn points_of(value: Option<usize>) -> Result<usize, ErrorData> {
 fn peaks_of(value: Option<usize>) -> Result<usize, ErrorData> {
     let n = value.unwrap_or(10);
     if n == 0 || n > 50 {
-        return Err(invalid("peaks deve essere tra 1 e 50"));
+        return Err(invalid("peaks must be between 1 and 50"));
     }
     Ok(n)
 }
@@ -522,7 +522,7 @@ fn peaks_of(value: Option<usize>) -> Result<usize, ErrorData> {
 fn frames_of(value: Option<u32>) -> Result<usize, ErrorData> {
     let n = value.unwrap_or(1);
     if !(1..=50).contains(&n) {
-        return Err(invalid("frames deve essere tra 1 e 50"));
+        return Err(invalid("frames must be between 1 and 50"));
     }
     Ok(n as usize)
 }
@@ -530,7 +530,7 @@ fn frames_of(value: Option<u32>) -> Result<usize, ErrorData> {
 fn timeout_secs(value: Option<f64>, default: f64) -> Result<Duration, ErrorData> {
     let s = value.unwrap_or(default);
     if !(s > 0.0 && s <= 60.0) {
-        return Err(invalid("timeout_s deve essere tra 0 e 60"));
+        return Err(invalid("timeout_s must be greater than 0 and at most 60"));
     }
     Ok(Duration::from_secs_f64(s))
 }
@@ -695,7 +695,7 @@ fn classify(m: &Measurements, thd: Option<f64>) -> SignalKind {
 
 /// Numeri con virgola decimale, come si scrivono in italiano.
 fn decimal(value: f64, digits: usize) -> String {
-    format!("{:.*}", digits, value).replace('.', ",")
+    format!("{:.*}", digits, value)
 }
 
 fn frequency_label(hz: f64) -> String {
@@ -708,12 +708,12 @@ fn frequency_label(hz: f64) -> String {
 
 fn describe(kind: SignalKind, m: &Measurements) -> String {
     let name = match kind {
-        SignalKind::Dc => "Livello continuo",
-        SignalKind::Noise => "Rumore",
-        SignalKind::Square => "Onda quadra",
+        SignalKind::Dc => "DC level",
+        SignalKind::Noise => "Noise",
+        SignalKind::Square => "Square wave",
         SignalKind::Pwm => "PWM",
-        SignalKind::Sine => "Sinusoide",
-        SignalKind::Other => "Segnale",
+        SignalKind::Sine => "Sine",
+        SignalKind::Other => "Signal",
     };
     let mut parts = Vec::new();
     if let Some(f) = m.frequency {
@@ -770,7 +770,7 @@ pub fn begin_recording(
         if old.status().running {
             *slot = Some(old);
             return Err(invalid(
-                "registrazione già attiva: chiama stop_recording prima",
+                "a recording is already running: call stop_recording first",
             ));
         }
         let _ = old.stop();
@@ -788,7 +788,7 @@ pub fn start_recorder(
     remote: Option<&RemoteAccess>,
 ) -> Result<Recorder, ErrorData> {
     if p.max_seconds.is_some_and(|s| !(s > 0.0 && s.is_finite())) {
-        return Err(invalid("max_seconds deve essere positivo"));
+        return Err(invalid("max_seconds must be positive"));
     }
     let max_bytes = match remote {
         Some(r) => {
@@ -813,26 +813,22 @@ pub(crate) fn recording_target(
     format: Option<FormatName>,
 ) -> Result<(PathBuf, Format), ErrorData> {
     if raw.trim().is_empty() {
-        return Err(invalid("percorso vuoto"));
+        return Err(invalid("empty path"));
     }
     let mut path = PathBuf::from(raw);
     let explicit = format.map(format_of);
     let format = match (explicit, Format::from_path(&path)) {
         (Some(f), Some(e)) if f != e => {
-            return Err(invalid(
-                "l'estensione del percorso non corrisponde al formato",
-            ));
+            return Err(invalid("the path extension does not match the format"));
         }
         (Some(_), None) if path.extension().is_some() => {
-            return Err(invalid(
-                "l'estensione del percorso non corrisponde al formato",
-            ));
+            return Err(invalid("the path extension does not match the format"));
         }
         (Some(f), _) => f,
         (None, Some(e)) => e,
         (None, None) => {
             return Err(invalid(
-                "formato non riconosciuto: indica format o un'estensione csv, npy o wav",
+                "unrecognized format: give format or a csv, npy or wav extension",
             ));
         }
     };
@@ -960,11 +956,11 @@ fn config_view(c: &EngineConfig) -> ConfigView {
 /// Trigger logico validato: livello finito e almeno una condizione diversa da `ignore`.
 fn logic_kind(l: LogicTrigger) -> Result<TriggerKind, ErrorData> {
     if !l.other_level_v.is_finite() {
-        return Err(invalid("trigger_logic.other_level_v deve essere finito"));
+        return Err(invalid("trigger_logic.other_level_v must be finite"));
     }
     if l.ch1 == CondName::Ignore && l.ch2 == CondName::Ignore {
         return Err(invalid(
-            "trigger_logic: serve una condizione su almeno un canale",
+            "trigger_logic: needs a condition on at least one channel",
         ));
     }
     let op = match l.op {
@@ -981,11 +977,11 @@ fn logic_kind(l: LogicTrigger) -> Result<TriggerKind, ErrorData> {
 /// Trigger A → B validato: livello finito, ritardo finito e non negativo.
 fn sequence_kind(q: SequenceTrigger) -> Result<TriggerKind, ErrorData> {
     if !q.other_level_v.is_finite() {
-        return Err(invalid("trigger_sequence.other_level_v deve essere finito"));
+        return Err(invalid("trigger_sequence.other_level_v must be finite"));
     }
     if !(q.delay_s.is_finite() && q.delay_s >= 0.0) {
         return Err(invalid(
-            "trigger_sequence.delay_s deve essere finito e non negativo",
+            "trigger_sequence.delay_s must be finite and not negative",
         ));
     }
     Ok(TriggerKind::Sequence {
@@ -1157,7 +1153,7 @@ mod tests {
                 max_seconds: None,
             };
             let err = begin_recording(&mut slot, &st.engine, params, Some(&remote)).unwrap_err();
-            assert!(err.message.contains("relativo"), "{path}: {}", err.message);
+            assert!(err.message.contains("relative"), "{path}: {}", err.message);
         }
         assert!(slot.is_none());
         let exhausted = RemoteAccess {

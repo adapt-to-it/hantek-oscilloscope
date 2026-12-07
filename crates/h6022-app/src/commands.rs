@@ -184,7 +184,7 @@ pub fn run_command(state: State<'_, AppState>, command: String) -> Result<(), St
             engine.set_config(config).map_err(|e| e.to_string())?;
             engine.run();
         }
-        other => return Err(format!("comando sconosciuto: {other}")),
+        other => return Err(format!("unknown command: {other}")),
     }
     Ok(())
 }
@@ -401,7 +401,7 @@ pub fn stop_recording(
         .lock()
         .unwrap()
         .take()
-        .ok_or("nessuna registrazione attiva")?;
+        .ok_or("no active recording")?;
     recorder
         .stop()
         .map(record_summary_view)
@@ -479,10 +479,7 @@ pub fn export_logic(
     state: State<'_, AppState>,
     params: ExportParams,
 ) -> Result<ExportView, String> {
-    let frame = state
-        .engine()
-        .latest_frame()
-        .ok_or("nessun frame da esportare")?;
+    let frame = state.engine().latest_frame().ok_or("no frame to export")?;
     export_view(&frame, params, None).map_err(|e| e.message.to_string())
 }
 
@@ -511,7 +508,7 @@ pub fn classify(
     let wave = match channel {
         1 => Some(frame.ch1.volts()),
         2 => frame.ch2.as_ref().map(|c| c.volts()),
-        _ => return Err("canale non valido: usa 1 o 2".to_string()),
+        _ => return Err("invalid channel: use 1 or 2".to_string()),
     };
     Ok(wave.map(|w| h6022_server::decode_tools::classification_view(&w)))
 }
@@ -520,7 +517,7 @@ pub fn classify(
 #[tauri::command(async)]
 pub fn save_png(png: Vec<u8>) -> Result<String, String> {
     if !png.starts_with(b"\x89PNG\r\n\x1a\n") {
-        return Err("i dati ricevuti non sono un PNG".into());
+        return Err("the received data is not a PNG".into());
     }
     let dir = h6022_record::recordings_dir().map_err(|e| e.to_string())?;
     let secs = std::time::SystemTime::now()
@@ -654,7 +651,7 @@ fn ensure_not_recording(state: &AppState) -> Result<(), String> {
     let link = state.link.lock().unwrap().clone();
     let remote = link.is_some_and(|l| l.state().recording.is_some());
     if local || remote {
-        return Err("ferma prima la registrazione".to_string());
+        return Err("stop the recording first".to_string());
     }
     Ok(())
 }
@@ -662,7 +659,7 @@ fn ensure_not_recording(state: &AppState) -> Result<(), String> {
 fn remote_target(state: &AppState) -> Result<RemoteTarget, String> {
     let link = state.link.lock().unwrap().clone();
     link.map(|l| l.target().clone())
-        .ok_or_else(|| "nessun server remoto collegato".to_string())
+        .ok_or_else(|| "no remote server connected".to_string())
 }
 
 fn download_dir(app: &AppHandle) -> Result<PathBuf, String> {
@@ -673,7 +670,7 @@ fn download_dir(app: &AppHandle) -> Result<PathBuf, String> {
 fn local_destination(app: &AppHandle, path: &str) -> Result<PathBuf, String> {
     let path = Path::new(path);
     if path.file_name().is_none() {
-        return Err("percorso della registrazione non valido".to_string());
+        return Err("invalid recording path".to_string());
     }
     if path.is_absolute() {
         return Ok(path.to_path_buf());

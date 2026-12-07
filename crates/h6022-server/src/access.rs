@@ -62,10 +62,10 @@ pub(crate) fn check(
 ) -> Result<(), (StatusCode, &'static str)> {
     let forbidden = |message| Err((StatusCode::FORBIDDEN, message));
     let Some(host) = header_str(headers, header::HOST).map(host_name) else {
-        return forbidden("intestazione Host mancante");
+        return forbidden("Host header missing");
     };
     if !host_allowed(host, remote) {
-        return forbidden("Host non ammesso");
+        return forbidden("Host not allowed");
     }
     if let Some(origin) = header_str(headers, header::ORIGIN) {
         // Solo pagine servite dalla stessa macchina o dallo stesso indirizzo del server.
@@ -73,7 +73,7 @@ pub(crate) fn check(
             is_loopback_name(o) || (remote.is_some() && o.eq_ignore_ascii_case(host))
         });
         if !allowed {
-            return forbidden("Origin non ammessa");
+            return forbidden("Origin not allowed");
         }
     }
     let token = remote.and_then(|r| r.token.as_deref());
@@ -85,7 +85,7 @@ pub(crate) fn check(
             .and_then(|v| v.strip_prefix("Bearer "))
             .unwrap_or("");
         if !constant_time_eq(given.as_bytes(), token.as_bytes()) {
-            return Err((StatusCode::UNAUTHORIZED, "token mancante o errato"));
+            return Err((StatusCode::UNAUTHORIZED, "token missing or wrong"));
         }
     }
     Ok(())
@@ -153,9 +153,7 @@ pub fn relative_only(raw: &Path) -> Result<(), &'static str> {
             .components()
             .any(|c| !matches!(c, Component::Normal(_) | Component::CurDir))
     {
-        return Err(
-            "in modalità LAN il percorso deve essere relativo alla cartella delle registrazioni, senza ..",
-        );
+        return Err("in LAN mode the path must be relative to the recordings folder, without ..");
     }
     Ok(())
 }

@@ -78,11 +78,11 @@ impl ToolSettings {
     /// o è fuori da `CUTOFF_MIN_HZ..=CUTOFF_MAX_HZ`.
     pub fn validate(&self) -> Result<(), String> {
         if self.filter.channel > 1 {
-            return Err("canale del filtro non valido".to_string());
+            return Err("invalid filter channel".to_string());
         }
         let cutoff = self.filter.cutoff_hz;
         if !cutoff.is_finite() || !(CUTOFF_MIN_HZ..=CUTOFF_MAX_HZ).contains(&cutoff) {
-            return Err("frequenza di taglio fuori intervallo (10 Hz – 10 MHz)".to_string());
+            return Err("cutoff frequency out of range (10 Hz – 10 MHz)".to_string());
         }
         Ok(())
     }
@@ -247,15 +247,12 @@ mod tests {
         let mut s = ToolSettings::default();
         assert!(s.validate().is_ok());
         s.filter.channel = 2;
-        assert_eq!(
-            s.validate(),
-            Err("canale del filtro non valido".to_string())
-        );
+        assert_eq!(s.validate(), Err("invalid filter channel".to_string()));
         s.filter.channel = 0;
         s.filter.cutoff_hz = 5.0;
         assert_eq!(
             s.validate(),
-            Err("frequenza di taglio fuori intervallo (10 Hz – 10 MHz)".to_string())
+            Err("cutoff frequency out of range (10 Hz – 10 MHz)".to_string())
         );
         s.filter.cutoff_hz = f64::NAN;
         assert!(s.validate().is_err());
