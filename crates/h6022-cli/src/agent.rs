@@ -2,9 +2,9 @@
 //! generato dallo schema dei suoi argomenti. Usa l'app o `h6022 serve` se sono in ascolto,
 //! altrimenti avvia `h6022 serve` per la durata del comando.
 
-use std::net::SocketAddr;
 use std::time::Duration;
 
+use crate::target::Target;
 use anyhow::{Context, Result, bail};
 use clap::builder::PossibleValuesParser;
 use clap::{Arg, ArgAction, ArgMatches, Command};
@@ -32,7 +32,21 @@ pub fn command(tools: &[Tool]) -> Command {
                 .global(true)
                 .value_parser(clap::value_parser!(u16))
                 .default_value(DEFAULT_PORT.to_string())
-                .help("Porta del server su 127.0.0.1")
+                .help("Porta del server")
+                .help_heading("Connessione"),
+        )
+        .arg(
+            Arg::new("host")
+                .long("host")
+                .global(true)
+                .help("Server su un altro computer (`h6022 serve --lan`) o H6022_HOST: niente avvio automatico")
+                .help_heading("Connessione"),
+        )
+        .arg(
+            Arg::new("token")
+                .long("token")
+                .global(true)
+                .help("Segreto del server remoto, o H6022_TOKEN (meglio: l'argomento è visibile agli altri utenti)")
                 .help_heading("Connessione"),
         )
         .arg(
@@ -60,7 +74,11 @@ pub fn command(tools: &[Tool]) -> Command {
 /// Sottocomando di un singolo strumento: un'opzione per proprietà dello schema.
 fn tool_command(tool: &Tool) -> Command {
     let required = tool.input_schema.get("required").and_then(Value::as_array);
+    // Accetta anche il nome MCP originale (`device_status`), come lo scrive un agente.
     let mut command = Command::new(kebab(&tool.name));
+    if tool.name.contains('_') {
+        command = command.alias(tool.name.to_string());
+    }
     if let Some(about) = tool.description.as_deref() {
         command = command.about(about.to_owned());
     }
@@ -146,14 +164,20 @@ pub fn run(tools: &[Tool], matches: &ArgMatches) -> Result<()> {
         .get_one::<u16>("port")
         .copied()
         .unwrap_or(DEFAULT_PORT);
-    let spawn = if matches.get_flag("no_spawn") {
+    let target = Target::resolve(
+        matches.get_one::<String>("host").cloned(),
+        port,
+        matches.get_one::<String>("token").cloned(),
+    )?;
+    let spawn = if matches.get_flag("no_spawn") || target.remote {
         None
     } else {
         Some(spawn_command(port, matches.get_flag("sim"))?)
     };
     let config = ProxyConfig {
-        addr: SocketAddr::from(([127, 0, 0, 1], port)),
+        addr: target.addr,
         spawn,
+        token: target.token,
     };
     let proxy = Proxy::new(config);
 
@@ -271,6 +295,15 @@ mod tests {
         let matches = command(&tools).try_get_matches_from(cli.to_vec()).unwrap();
         let (_, sub) = matches.subcommand().unwrap();
         arguments(&tools[0], sub).unwrap()
+    }
+
+    #[test]
+    fn nome_mcp_con_trattino_basso_accettato() {
+        let tools = [demo_tool()];
+        let matches = command(&tools)
+            .try_get_matches_from(["tool", "demo_tool", "--path", "a.csv"])
+            .unwrap();
+        assert_eq!(matches.subcommand_name(), Some("demo-tool"));
     }
 
     #[test]

@@ -16,6 +16,7 @@ use rmcp::model::{
 };
 use rmcp::service::{RequestContext, RunningService};
 use rmcp::transport::StreamableHttpClientTransport;
+use rmcp::transport::streamable_http_client::StreamableHttpClientTransportConfig;
 use rmcp::{ErrorData, RoleClient, RoleServer, ServerHandler, ServiceExt};
 use tokio::sync::Mutex;
 
@@ -37,6 +38,8 @@ pub struct ProxyConfig {
     pub addr: SocketAddr,
     /// `None`: ci si collega soltanto, senza avviare nulla.
     pub spawn: Option<SpawnCommand>,
+    /// Segreto per un server remoto, inviato come `Authorization: Bearer`.
+    pub token: Option<String>,
 }
 
 /// Attesa massima dello spegnimento pulito del figlio prima di terminarlo a forza.
@@ -148,7 +151,12 @@ impl Proxy {
         // Un server appena avviato può accettare la connessione prima di rispondere su /mcp.
         let start = Instant::now();
         loop {
-            let transport = StreamableHttpClientTransport::from_uri(format!("http://{addr}/mcp"));
+            let mut transport_config =
+                StreamableHttpClientTransportConfig::with_uri(format!("http://{addr}/mcp"));
+            if let Some(token) = &self.config.token {
+                transport_config = transport_config.auth_header(token.clone());
+            }
+            let transport = StreamableHttpClientTransport::from_config(transport_config);
             match ().serve(transport).await {
                 Ok(client) => {
                     up.client = Some(client);

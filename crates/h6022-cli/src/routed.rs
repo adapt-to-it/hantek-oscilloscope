@@ -17,6 +17,7 @@ use h6022_usb::{Channel, ChannelMode, SampleRate, VoltageRange};
 use serde_json::{Map, Value, json};
 
 use crate::MeasureArgs;
+use crate::target::Target;
 
 /// Attesa massima del collegamento TCP che dice se il server è in ascolto.
 const PROBE_TIMEOUT: Duration = Duration::from_millis(300);
@@ -28,18 +29,17 @@ const CAPTURE_TIMEOUT: Duration = Duration::from_secs(30);
 const TRIGGER_HYSTERESIS: f32 = 0.1;
 const PRETRIGGER: f32 = 0.5;
 
-/// Vero se un server (app o `h6022 serve`) è in ascolto su 127.0.0.1:`port`.
-pub fn server_listening(port: u16) -> bool {
-    let addr = SocketAddr::from(([127, 0, 0, 1], port));
+/// Vero se un server (app o `h6022 serve`) è in ascolto su `addr`.
+pub fn server_listening(addr: SocketAddr) -> bool {
     TcpStream::connect_timeout(&addr, PROBE_TIMEOUT).is_ok()
 }
 
 /// `info` attraverso il server: stato e configurazione; firmware e calibrazione non sono esposti.
-pub fn info(port: u16) -> Result<()> {
-    session(port, |client| {
+pub fn info(target: &Target) -> Result<()> {
+    session(target, |client| {
         with_restore(client, |_, saved| {
             let config = &saved.config;
-            println!("Collegato all'app (o h6022 serve) su 127.0.0.1:{port}");
+            println!("Collegato all'app (o h6022 serve) su {}", target.addr);
             println!("sorgente   {}", text(&saved.status["source"]));
             println!("stato      {}", text(&saved.status["state"]));
             println!(
@@ -65,7 +65,7 @@ pub fn info(port: u16) -> Result<()> {
 
 /// `capture` attraverso il server: stesso CSV di `capture` diretto. `--raw` non è disponibile.
 pub fn capture(
-    port: u16,
+    target: &Target,
     rate: SampleRate,
     mode: ChannelMode,
     ranges: [VoltageRange; 2],
@@ -73,6 +73,9 @@ pub fn capture(
     out: &Path,
     raw: bool,
 ) -> Result<()> {
+    if target.remote {
+        bail!("con un server remoto `capture` non è disponibile: usa `h6022 tool snapshot`");
+    }
     if raw {
         bail!("con l'app aperta --raw non è disponibile: chiudi l'app");
     }
@@ -83,7 +86,7 @@ pub fn capture(
     let tmp = std::env::temp_dir().join(format!("h6022-capture-{}.csv", std::process::id()));
     let _ = std::fs::remove_file(&tmp);
 
-    let acquired = session(port, |client| {
+    let acquired = session(target, |client| {
         with_restore(client, |client, _| {
             let channels = if dual { 2 } else { 1 };
             let config = obj(json!({
@@ -115,14 +118,14 @@ pub fn capture(
 }
 
 /// `measure` attraverso il server, con la stessa stampa di `measure` diretto.
-pub fn measure(port: u16, args: &MeasureArgs) -> Result<()> {
+pub fn measure(target: &Target, args: &MeasureArgs) -> Result<()> {
     if !(args.probe1 > 0.0 && args.probe2 > 0.0) {
         bail!("--probe1 e --probe2 devono essere positivi");
     }
     if args.frames == 0 {
         bail!("--frames deve essere maggiore di zero");
     }
-    let text = session(port, |client| {
+    let text = session(target, |client| {
         with_restore(client, |client, _| measure_frames(client, args))
     })?;
     print!("{text}");
@@ -149,10 +152,11 @@ struct Saved {
 }
 
 impl Client {
-    fn connect(port: u16) -> Result<Self> {
+    fn connect(target: &Target) -> Result<Self> {
         let config = ProxyConfig {
-            addr: SocketAddr::from(([127, 0, 0, 1], port)),
+            addr: target.addr,
             spawn: None,
+            token: target.token.clone(),
         };
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
@@ -200,8 +204,8 @@ impl Client {
 }
 
 /// Apre la connessione, esegue il comando e la chiude sempre.
-fn session<T>(port: u16, body: impl FnOnce(&Client) -> Result<T>) -> Result<T> {
-    let client = Client::connect(port)?;
+fn session<T>(target: &Target, body: impl FnOnce(&Client) -> Result<T>) -> Result<T> {
+    let client = Client::connect(target)?;
     let result = body(&client);
     client.close();
     result
