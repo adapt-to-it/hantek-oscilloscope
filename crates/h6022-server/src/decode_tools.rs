@@ -140,6 +140,12 @@ pub fn classification_view(wave: &Waveform) -> ClassificationView {
         class: class_name(&c.class).to_string(),
         confidence: c.confidence,
         summary: c.summary,
+        code: c.code.to_string(),
+        params: c
+            .params
+            .into_iter()
+            .map(|(k, v)| (k.to_string(), v))
+            .collect(),
         baud_estimate: c.baud_estimate,
         suggested_decoders: c
             .suggested_decoders
@@ -269,6 +275,11 @@ pub fn decode_view(frame: &Frame, p: DecodeParams) -> Result<DecodeView, ErrorDa
     let limit = annotations_of(p.max_annotations)?;
     let all = decode_frame(frame, &p)?;
     let summary = protocol_summary(&all);
+    let byte_count = all
+        .iter()
+        .filter(|a| a.kind == "data" && a.value.is_some_and(|v| u8::try_from(v).is_ok()))
+        .count();
+    let error_count = all.iter().filter(|a| a.error).count();
     let truncated = all.len() > limit;
     let annotations = all.iter().take(limit).map(annotation_view).collect();
     Ok(DecodeView {
@@ -277,6 +288,8 @@ pub fn decode_view(frame: &Frame, p: DecodeParams) -> Result<DecodeView, ErrorDa
         annotations,
         truncated,
         summary,
+        byte_count,
+        error_count,
     })
 }
 

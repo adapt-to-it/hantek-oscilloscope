@@ -29,7 +29,11 @@ pub struct Classification {
     pub class: SignalClass,
     /// 0..1, quanto i criteri sono rispettati.
     pub confidence: f32,
-    /// Una frase in italiano con i numeri chiave.
+    /// Identificatore stabile della frase di riepilogo, per tradurla nei client.
+    pub code: &'static str,
+    /// Numeri della frase, per nome.
+    pub params: Vec<(&'static str, f64)>,
+    /// Una frase in inglese con i numeri chiave.
     pub summary: String,
     /// Per `Serial`: baud stimato dall'impulso minimo.
     pub baud_estimate: Option<f64>,
@@ -63,7 +67,8 @@ pub fn classify(wave: &Waveform) -> Classification {
         return done(
             SignalClass::Dc,
             confidence(margin),
-            format!("Livello costante, vac_rms {} mV", decimal(vac_mv, 1)),
+            "dc",
+            &[("vac_rms_mv", vac_mv)],
             None,
         );
     }
@@ -74,7 +79,8 @@ pub fn classify(wave: &Waveform) -> Classification {
         return done(
             SignalClass::Noise,
             1.0,
-            format!("Rumore senza fronti, vac_rms {} mV", decimal(vac_mv, 1)),
+            "noise",
+            &[("vac_rms_mv", vac_mv)],
             None,
         );
     }
@@ -89,7 +95,8 @@ pub fn classify(wave: &Waveform) -> Classification {
             return done(
                 SignalClass::Analog,
                 confidence(((edges - SLOW_EDGES) / SLOW_EDGES).min(1.0)),
-                format!("Analogico {}, fronti lenti", frequency_text(f)),
+                "analog_slow",
+                &[("freq_hz", f)],
                 None,
             );
         }
@@ -102,7 +109,8 @@ pub fn classify(wave: &Waveform) -> Classification {
         return done(
             SignalClass::Analog,
             confidence(margin),
-            format!("Analogico {}, THD {} %", frequency_text(f), decimal(thd, 1)),
+            "analog_thd",
+            &[("freq_hz", f), ("thd_pct", thd)],
             None,
         );
     }
@@ -134,11 +142,8 @@ pub fn classify(wave: &Waveform) -> Classification {
                 return done(
                     SignalClass::Serial,
                     confidence(margin),
-                    format!(
-                        "Seriale, {} pacchetti, baud stimato {}",
-                        segs.len(),
-                        decimal(baud, 0)
-                    ),
+                    "serial",
+                    &[("packets", segs.len() as f64), ("baud", baud)],
                     Some(baud),
                 );
             }
@@ -146,19 +151,15 @@ pub fn classify(wave: &Waveform) -> Classification {
             return done(
                 SignalClass::Burst,
                 confidence(frac),
-                format!("Raffiche di {} pacchetti senza unità comune", segs.len()),
+                "burst",
+                &[("packets", segs.len() as f64)],
                 None,
             );
         }
     }
 
     // 6. Nessun criterio applicabile.
-    done(
-        SignalClass::Other,
-        0.5,
-        "Forma non riconosciuta".to_string(),
-        None,
-    )
+    done(SignalClass::Other, 0.5, "other", &[], None)
 }
 
 /// Clock o Pwm se i fronti di salita sono periodici (almeno due periodi) con jitter sotto soglia.
@@ -205,22 +206,16 @@ fn periodic(trace: &LogicTrace) -> Option<Classification> {
         Some(done(
             SignalClass::Clock,
             confidence(margin),
-            format!(
-                "Clock {}, duty {} %",
-                frequency_text(freq),
-                decimal(duty * 100.0, 1)
-            ),
+            "clock",
+            &[("freq_hz", freq), ("duty_pct", duty * 100.0)],
             None,
         ))
     } else {
         Some(done(
             SignalClass::Pwm,
             confidence(margin),
-            format!(
-                "PWM {}, duty medio {} %",
-                frequency_text(freq),
-                decimal(duty * 100.0, 1)
-            ),
+            "pwm",
+            &[("freq_hz", freq), ("duty_pct", duty * 100.0)],
             None,
         ))
     }
@@ -295,7 +290,8 @@ pub fn segment(trace: &LogicTrace, min_gap_s: Option<f64>) -> Vec<Segment> {
 fn done(
     class: SignalClass,
     confidence: f32,
-    summary: String,
+    code: &'static str,
+    params: &[(&'static str, f64)],
     baud_estimate: Option<f64>,
 ) -> Classification {
     let suggested_decoders = match class {
@@ -307,7 +303,9 @@ fn done(
     Classification {
         class,
         confidence,
-        summary,
+        code,
+        summary: sentence(code, params),
+        params: params.to_vec(),
         baud_estimate,
         suggested_decoders,
     }
@@ -318,9 +316,51 @@ fn confidence(margin: f64) -> f32 {
     (0.5 + 0.5 * margin.clamp(0.0, 1.0)) as f32
 }
 
-/// Numero con la virgola decimale, come nei riepiloghi in italiano.
+/// La frase di riepilogo in inglese: lingua canonica per MCP. L'interfaccia traduce da `code` e `params`.
+fn sentence(code: &str, params: &[(&str, f64)]) -> String {
+    let get = |name: &str| {
+        params
+            .iter()
+            .find(|(k, _)| *k == name)
+            .map_or(0.0, |(_, v)| *v)
+    };
+    match code {
+        "dc" => format!(
+            "Constant level, vac_rms {} mV",
+            decimal(get("vac_rms_mv"), 1)
+        ),
+        "noise" => format!(
+            "Noise without edges, vac_rms {} mV",
+            decimal(get("vac_rms_mv"), 1)
+        ),
+        "analog_slow" => format!("Analog {}, slow edges", frequency_text(get("freq_hz"))),
+        "analog_thd" => format!(
+            "Analog {}, THD {} %",
+            frequency_text(get("freq_hz")),
+            decimal(get("thd_pct"), 1)
+        ),
+        "clock" => format!(
+            "Clock {}, duty {} %",
+            frequency_text(get("freq_hz")),
+            decimal(get("duty_pct"), 1)
+        ),
+        "pwm" => format!(
+            "PWM {}, average duty {} %",
+            frequency_text(get("freq_hz")),
+            decimal(get("duty_pct"), 1)
+        ),
+        "serial" => format!(
+            "Serial, {} packets, estimated baud {}",
+            get("packets"),
+            decimal(get("baud"), 0)
+        ),
+        "burst" => format!("Bursts of {} packets without a common unit", get("packets")),
+        _ => "Shape not recognized".to_string(),
+    }
+}
+
 fn decimal(x: f64, digits: usize) -> String {
-    format!("{:.*}", digits, x).replace('.', ",")
+    format!("{:.*}", digits, x)
 }
 
 fn frequency_text(hz: f64) -> String {
@@ -386,7 +426,7 @@ mod tests {
     fn quadra_al_cinquanta_per_cento_e_clock() {
         let c = classify(&square(100, 50, 10));
         assert_eq!(c.class, SignalClass::Clock);
-        assert_eq!(c.summary, "Clock 1,00 kHz, duty 50,0 %");
+        assert_eq!(c.summary, "Clock 1.00 kHz, duty 50.0 %");
         assert_eq!(c.suggested_decoders, vec!["pwm"]);
     }
 

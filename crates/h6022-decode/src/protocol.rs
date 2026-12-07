@@ -57,7 +57,7 @@ pub fn decode(
     Ok(match protocol {
         Protocol::Uart(config) => uart::decode(&trace, config),
         Protocol::I2c => {
-            let sda = secondary.ok_or("I2C richiede due canali: SCL e SDA")?;
+            let sda = secondary.ok_or("I2C needs two channels: SCL and SDA")?;
             i2c::decode(&trace, &digitize(sda, threshold))
         }
         Protocol::Can(config) => can::decode(&trace, config),
@@ -81,7 +81,7 @@ pub fn summary(annotations: &[Annotation]) -> String {
         .collect();
     let errors = annotations.iter().filter(|a| a.error).count();
     let hex: Vec<String> = bytes.iter().map(|b| format!("{b:02X}")).collect();
-    let mut text = format!("{} byte, {} errori", bytes.len(), errors);
+    let mut text = format!("{} bytes, {} errors", bytes.len(), errors);
     if !bytes.is_empty() {
         text.push_str(&format!(": {}", hex.join(" ")));
         if bytes

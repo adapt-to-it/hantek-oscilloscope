@@ -61,8 +61,14 @@ pub struct DecodeView {
     pub annotations: Vec<AnnotationView>,
     /// Vero se le annotazioni sono più di `max_annotations`.
     pub truncated: bool,
-    /// Riepilogo dei byte decodificati e degli errori.
+    /// Riepilogo in inglese dei byte decodificati e degli errori.
     pub summary: String,
+    /// Byte \"data\" decodificati, per tradurre il riepilogo nei client.
+    #[serde(default)]
+    pub byte_count: usize,
+    /// Annotazioni di errore.
+    #[serde(default)]
+    pub error_count: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -77,8 +83,14 @@ pub struct ClassificationView {
     pub class: String,
     /// 0..1, quanto i criteri sono rispettati.
     pub confidence: f32,
-    /// Una frase in italiano con i numeri chiave.
+    /// Una frase in inglese con i numeri chiave.
     pub summary: String,
+    /// Identificatore stabile della frase: dc, noise, analog_slow, analog_thd, clock, pwm, serial, burst, other.
+    #[serde(default)]
+    pub code: String,
+    /// Numeri della frase per nome, per tradurla nei client.
+    #[serde(default)]
+    pub params: std::collections::BTreeMap<String, f64>,
     /// Baud stimato, per i segnali seriali.
     pub baud_estimate: Option<f64>,
     /// Decoder suggeriti, per esempio uart o manchester.
