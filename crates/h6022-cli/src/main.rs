@@ -4,6 +4,7 @@ mod agent;
 mod guide;
 mod parse;
 mod routed;
+mod target;
 
 use std::fs::File;
 use std::io::{BufWriter, Write};
@@ -106,9 +107,15 @@ enum Command {
     },
     /// Proxy MCP su stdio per Claude Code: si collega al server o lo avvia al primo uso.
     McpProxy {
-        /// Porta del server su 127.0.0.1.
+        /// Porta del server.
         #[arg(long, default_value_t = h6022_server::DEFAULT_PORT)]
         port: u16,
+        /// Server su un altro computer (`h6022 serve --lan`) o H6022_HOST: niente avvio automatico.
+        #[arg(long)]
+        host: Option<String>,
+        /// Segreto del server remoto. Preferisci la variabile H6022_TOKEN.
+        #[arg(long)]
+        token: Option<String>,
         /// Se il server non è attivo, avvialo con il simulatore.
         #[arg(long)]
         sim: bool,
@@ -217,9 +224,20 @@ fn run() -> Result<()> {
     {
         bail!("--trigger-source 2 richiede --channels 2");
     }
-    let routed = routed::server_listening(port);
+    let target = target::Target::from_env(port)?;
+    let routed = routed::server_listening(target.addr);
+    let uses_server = !matches!(
+        cli.command,
+        Command::Serve { .. } | Command::McpProxy { .. }
+    );
+    if target.remote && uses_server && !routed {
+        bail!(
+            "nessun server su {}: avvia `h6022 serve --lan` sul computer remoto",
+            target.addr
+        );
+    }
     match cli.command {
-        Command::Info if routed => routed::info(port),
+        Command::Info if routed => routed::info(&target),
         Command::Capture {
             rate,
             channels,
@@ -228,10 +246,18 @@ fn run() -> Result<()> {
             samples,
             out,
             raw,
-        } if routed => routed::capture(port, rate, channels, [range1, range2], samples, &out, raw),
+        } if routed => routed::capture(
+            &target,
+            rate,
+            channels,
+            [range1, range2],
+            samples,
+            &out,
+            raw,
+        ),
         Command::Bench { .. } if routed => Err(routed::busy("bench")),
         Command::Eeprom { .. } if routed => Err(routed::busy("eeprom")),
-        Command::Measure(args) if routed && !args.sim => routed::measure(port, &args),
+        Command::Measure(args) if routed && !args.sim => routed::measure(&target, &args),
         Command::Info => info(),
         Command::Capture {
             rate,
@@ -257,9 +283,16 @@ fn run() -> Result<()> {
         } => serve(port, sim, &lan, stop_on_stdin_eof),
         Command::McpProxy {
             port,
+            host,
+            token,
             sim,
             no_spawn,
-        } => mcp_proxy(port, sim, no_spawn),
+        } => mcp_proxy(
+            target::Target::resolve(host, port, token)?,
+            port,
+            sim,
+            no_spawn,
+        ),
     }
 }
 
@@ -597,8 +630,8 @@ fn serve(port: u16, sim: bool, lan: &LanArgs, stop_on_stdin_eof: bool) -> Result
 }
 
 /// Proxy MCP su stdio. Stdout è riservato al protocollo: nessuna stampa.
-fn mcp_proxy(port: u16, sim: bool, no_spawn: bool) -> Result<()> {
-    let spawn = if no_spawn {
+fn mcp_proxy(target: target::Target, port: u16, sim: bool, no_spawn: bool) -> Result<()> {
+    let spawn = if no_spawn || target.remote {
         None
     } else {
         let mut args = ["serve", "--port", &port.to_string(), "--stop-on-stdin-eof"]
@@ -614,8 +647,9 @@ fn mcp_proxy(port: u16, sim: bool, no_spawn: bool) -> Result<()> {
         })
     };
     let config = h6022_server::proxy::ProxyConfig {
-        addr: std::net::SocketAddr::from(([127, 0, 0, 1], port)),
+        addr: target.addr,
         spawn,
+        token: target.token,
     };
     tokio::runtime::Builder::new_multi_thread()
         .enable_all()

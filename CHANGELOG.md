@@ -3,6 +3,13 @@
 Changes in each release of Hantek Oscilloscope. The installers are on the
 [Releases](https://github.com/adapt-to-it/hantek-oscilloscope/releases) page.
 
+## Unreleased
+
+### Added
+- `--host` and `--token` (or `H6022_HOST` and `H6022_TOKEN`) for `h6022 tool` and `h6022 mcp-proxy`,
+  and the same variables for `info` and `measure`, to drive an `h6022 serve --lan` on another
+  computer. Part of #13.
+
 ## 0.2.8
 
 ### Added

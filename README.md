@@ -223,6 +223,11 @@ through it, and its settings are restored afterwards. `bench` and `eeprom` need 
 for themselves, so close the app first. Set `H6022_PORT` if the server is not on the default
 port.
 
+To drive an `h6022 serve --lan` on another computer, pass `--host <address>` and
+`--token <secret>` (or set `H6022_HOST` and `H6022_TOKEN`) to `h6022 tool` and `h6022 mcp-proxy`;
+`info` and `measure` read `H6022_HOST` and `H6022_TOKEN` too. A remote host disables the automatic
+server start, and `capture` is not available there (use `h6022 tool snapshot`).
+
 ### MCP, for every other client
 
 The app and `h6022 serve` expose an MCP server over HTTP at `http://127.0.0.1:<port>/mcp`.
