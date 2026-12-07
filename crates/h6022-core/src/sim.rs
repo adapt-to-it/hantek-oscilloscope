@@ -168,7 +168,7 @@ impl SampleSource for SimulatedSource {
     fn configure(&mut self, config: &AcquisitionConfig) -> CoreResult<()> {
         if config.sample_rate.hz() == 0 {
             return Err(CoreError::InvalidConfig(format!(
-                "frequenza di campionamento sconosciuta: id {}",
+                "unknown sample rate: id {}",
                 config.sample_rate.0
             )));
         }

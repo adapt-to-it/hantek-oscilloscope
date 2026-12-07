@@ -28,12 +28,12 @@ fn rom_command(byte: u8) -> Option<&'static str> {
     }
 }
 
-/// Annotazioni "reset", "presence" (o "error" "nessuna presenza"), "data" per byte con testo "0x33",
+/// Annotazioni "reset", "presence" (o "error" "no presence"), "data" per byte con testo "0x33",
 /// "command" per il primo byte dopo il reset se è un comando ROM noto
 /// (0x33 READ ROM, 0x55 MATCH ROM, 0xCC SKIP ROM, 0xF0 SEARCH ROM, 0xEC ALARM SEARCH).
 pub fn decode(trace: &LogicTrace) -> Vec<Annotation> {
     // Tratti bassi misurati in µs: reset >= 480; presenza 60..=240; bit 1 in 1..=15; bit 0 in 60..=120.
-    // Un tratto basso fuori da questi intervalli è "error" "tempo non valido" e scarta il byte in corso.
+    // Un tratto basso fuori da questi intervalli è "error" "invalid timing" e scarta il byte in corso.
     let mut out = Vec::new();
     let us_per_sample = 1e6 / trace.sample_rate;
     let mut state = State::Idle;
@@ -80,7 +80,7 @@ pub fn decode(trace: &LogicTrace) -> Vec<Annotation> {
                             trace.time(reset_end),
                             trace.time(start),
                             "error",
-                            "nessuna presenza",
+                            "no presence",
                         )
                         .as_error(),
                     );
@@ -98,7 +98,7 @@ pub fn decode(trace: &LogicTrace) -> Vec<Annotation> {
                             trace.time(start),
                             trace.time(end),
                             "error",
-                            "tempo non valido",
+                            "invalid timing",
                         )
                         .as_error(),
                     );
@@ -135,7 +135,7 @@ pub fn decode(trace: &LogicTrace) -> Vec<Annotation> {
                 trace.time(reset_end),
                 trace.time(trace.len),
                 "error",
-                "nessuna presenza",
+                "no presence",
             )
             .as_error(),
         );
@@ -210,7 +210,7 @@ mod tests {
         assert!(out.iter().any(|a| a.kind == "reset"));
         assert!(
             out.iter()
-                .any(|a| a.kind == "error" && a.text == "nessuna presenza" && a.error)
+                .any(|a| a.kind == "error" && a.text == "no presence" && a.error)
         );
     }
 }

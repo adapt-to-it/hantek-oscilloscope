@@ -8,7 +8,9 @@ use h6022_core::Frame;
 use h6022_decode::can::CanConfig;
 use h6022_decode::classify::{SignalClass, classify, segment};
 use h6022_decode::export::{write_sigrok, write_vcd};
-use h6022_decode::protocol::{Protocol, decode as run_decode, summary as protocol_summary};
+use h6022_decode::protocol::{
+    Protocol, data_bytes, decode as run_decode, error_count, summary as protocol_summary,
+};
 use h6022_decode::search::find;
 use h6022_decode::uart::{Parity, UartConfig};
 use h6022_decode::{Annotation, LogicTrace, digitize};
@@ -275,11 +277,8 @@ pub fn decode_view(frame: &Frame, p: DecodeParams) -> Result<DecodeView, ErrorDa
     let limit = annotations_of(p.max_annotations)?;
     let all = decode_frame(frame, &p)?;
     let summary = protocol_summary(&all);
-    let byte_count = all
-        .iter()
-        .filter(|a| a.kind == "data" && a.value.is_some_and(|v| u8::try_from(v).is_ok()))
-        .count();
-    let error_count = all.iter().filter(|a| a.error).count();
+    let byte_count = data_bytes(&all).len();
+    let error_count = error_count(&all);
     let truncated = all.len() > limit;
     let annotations = all.iter().take(limit).map(annotation_view).collect();
     Ok(DecodeView {

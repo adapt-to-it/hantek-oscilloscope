@@ -72,14 +72,24 @@ pub fn decode(
     })
 }
 
-/// Testo riassuntivo: i byte "data" in esadecimale e, se tutti stampabili, in ASCII.
-pub fn summary(annotations: &[Annotation]) -> String {
-    let bytes: Vec<u8> = annotations
+/// I byte delle annotazioni "data" con un valore da un byte, nell'ordine.
+pub fn data_bytes(annotations: &[Annotation]) -> Vec<u8> {
+    annotations
         .iter()
         .filter(|a| a.kind == "data")
         .filter_map(|a| a.value.and_then(|v| u8::try_from(v).ok()))
-        .collect();
-    let errors = annotations.iter().filter(|a| a.error).count();
+        .collect()
+}
+
+/// Numero di annotazioni di errore.
+pub fn error_count(annotations: &[Annotation]) -> usize {
+    annotations.iter().filter(|a| a.error).count()
+}
+
+/// Testo riassuntivo: i byte "data" in esadecimale e, se tutti stampabili, in ASCII.
+pub fn summary(annotations: &[Annotation]) -> String {
+    let bytes = data_bytes(annotations);
+    let errors = error_count(annotations);
     let hex: Vec<String> = bytes.iter().map(|b| format!("{b:02X}")).collect();
     let mut text = format!("{} bytes, {} errors", bytes.len(), errors);
     if !bytes.is_empty() {

@@ -47,7 +47,7 @@ pub fn decode_nec(trace: &LogicTrace) -> Vec<Annotation> {
                             trace.time(s0),
                             trace.time(e1),
                             "error",
-                            "NEC: temporizzazione non valida",
+                            "NEC: invalid timing",
                         )
                         .as_error(),
                     );
@@ -59,7 +59,7 @@ pub fn decode_nec(trace: &LogicTrace) -> Vec<Annotation> {
                 trace.time(s0),
                 trace.time(e1),
                 "start",
-                "NEC ripetizione",
+                "NEC repeat",
             ));
             out.push(Annotation::new(
                 trace.time(s0),

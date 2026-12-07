@@ -38,7 +38,7 @@ const RETRY_EVERY: Duration = Duration::from_secs(2);
 /// Ogni quanto il thread del link controlla comandi, messaggi e riconnessione.
 const TICK: Duration = Duration::from_millis(10);
 const UNREACHABLE: &str = "server unreachable";
-const BAD_TOKEN: &str = "missing or wrong token";
+const BAD_TOKEN: &str = "token missing or wrong";
 
 type Ws = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
@@ -373,7 +373,7 @@ impl Link {
         self.next_retry = Instant::now() + RETRY_EVERY;
         self.set_state(|s| s.connected = false);
         for (_, (_, _, waiter)) in self.pending.drain() {
-            waiter.fail("collegamento perso");
+            waiter.fail("link lost");
         }
     }
 
@@ -458,7 +458,7 @@ async fn open_socket(target: &RemoteTarget) -> Result<Opened, String> {
         .map_err(|_| "Hello not received within 5 seconds".to_string())??;
     if protocol != LINK_PROTOCOL {
         return Err(format!(
-            "protocollo {protocol} non supportato: serve {LINK_PROTOCOL}"
+            "protocol {protocol} not supported: {LINK_PROTOCOL} is required"
         ));
     }
     Ok(Opened {
@@ -556,7 +556,7 @@ fn verify(part: &Path, sha256: Option<&str>) -> Result<(), String> {
         Ok(())
     } else {
         Err(format!(
-            "SHA-256 diverso: atteso {expected}, ottenuto {actual}"
+            "SHA-256 mismatch: expected {expected}, got {actual}"
         ))
     }
 }

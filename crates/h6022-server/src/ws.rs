@@ -137,7 +137,7 @@ pub async fn upgrade(
 ) -> Response {
     let max_fps = query.max_fps.unwrap_or(DEFAULT_MAX_FPS);
     if !(1..=MAX_FPS_LIMIT).contains(&max_fps) {
-        return (StatusCode::BAD_REQUEST, "max_fps deve essere tra 1 e 120").into_response();
+        return (StatusCode::BAD_REQUEST, "max_fps must be between 1 and 120").into_response();
     }
     let format = query.format;
     ws.on_upgrade(move |socket| session(socket, state, max_fps, format, stop))

@@ -133,13 +133,13 @@ impl Proxy {
                 {
                     up.child = None;
                     return Err(format!(
-                        "Il server è terminato subito ({status}). Dispositivo collegato e libero? \
-                         Avviare l'app o `h6022 serve` a mano per vedere l'errore."
+                        "The server exited right away ({status}). Is the device connected and free? \
+                         Start the app or `h6022 serve` by hand to see the error."
                     ));
                 }
                 if start.elapsed() > START_TIMEOUT {
                     return Err(format!(
-                        "Il server non risponde su {addr} dopo {START_TIMEOUT:?}."
+                        "The server does not answer at {addr} after {START_TIMEOUT:?}."
                     ));
                 }
                 tokio::time::sleep(Duration::from_millis(100)).await;
@@ -242,7 +242,7 @@ impl Proxy {
 impl ServerHandler for Proxy {
     fn get_info(&self) -> ServerConfig {
         ServerConfig::new(ServerCapabilities::builder().enable_tools().build()).with_instructions(
-            "Oscilloscopio Hantek 6022BE. Il server viene avviato al primo uso se l'app non è aperta.",
+            "Hantek 6022BE oscilloscope. The server starts on first use if the app is not open.",
         )
     }
 

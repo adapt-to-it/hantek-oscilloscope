@@ -174,7 +174,7 @@ impl AcquisitionSettings {
             2 => Channel::Ch2,
             other => {
                 return Err(format!(
-                    "sorgente di trigger non valida: {other} (ammesse 1 e 2)"
+                    "invalid trigger source: {other} (allowed: 1 and 2)"
                 ));
             }
         };
@@ -345,7 +345,7 @@ fn trigger_kind(spec: &TriggerSpec) -> Result<TriggerKind, String> {
             }
         }
         TriggerSpec::Window { low, high, enter } => {
-            check_band("finestra", *low, *high)?;
+            check_band("window", *low, *high)?;
             TriggerKind::Window {
                 low: *low,
                 high: *high,
@@ -465,9 +465,7 @@ fn check_non_negative(nome: &str, valore: f64) -> Result<(), String> {
     if valore.is_finite() && valore >= 0.0 {
         Ok(())
     } else {
-        Err(format!(
-            "{nome} deve essere finito e non negativo: {valore}"
-        ))
+        Err(format!("{nome} must be finite and not negative: {valore}"))
     }
 }
 
@@ -477,7 +475,7 @@ fn check_band(nome: &str, low: f32, high: f32) -> Result<(), String> {
     check_finite(&format!("{nome}: high level"), f64::from(high))?;
     if high <= low {
         return Err(format!(
-            "{nome}: alto ({high}) deve essere maggiore di basso ({low})"
+            "{nome}: high ({high}) must be greater than low ({low})"
         ));
     }
     Ok(())

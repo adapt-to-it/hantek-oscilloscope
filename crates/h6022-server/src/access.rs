@@ -164,7 +164,7 @@ pub fn quota_left(dir: &Path, quota_bytes: u64) -> Result<u64, String> {
     match quota_bytes.checked_sub(used) {
         Some(left) if left > 0 => Ok(left),
         _ => Err(format!(
-            "quota delle registrazioni esaurita: {} MB usati su {} MB in {}",
+            "recordings quota used up: {} MB used of {} MB in {}",
             used >> 20,
             quota_bytes >> 20,
             dir.display()

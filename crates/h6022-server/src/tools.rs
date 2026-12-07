@@ -693,7 +693,7 @@ fn classify(m: &Measurements, thd: Option<f64>) -> SignalKind {
     }
 }
 
-/// Numeri con virgola decimale, come si scrivono in italiano.
+/// Numeri con il punto decimale: lingua canonica inglese per MCP.
 fn decimal(value: f64, digits: usize) -> String {
     format!("{:.*}", digits, value)
 }

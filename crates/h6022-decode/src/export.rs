@@ -220,7 +220,7 @@ fn invalid(msg: &str) -> io::Error {
 }
 
 fn too_big() -> io::Error {
-    invalid("dati troppo grandi per lo zip")
+    invalid("data too large for the zip")
 }
 
 fn to_u32(n: usize) -> io::Result<u32> {

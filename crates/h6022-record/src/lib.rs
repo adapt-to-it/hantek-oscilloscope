@@ -64,7 +64,7 @@ pub fn recordings_dir() -> io::Result<PathBuf> {
         .ok_or_else(|| {
             io::Error::new(
                 io::ErrorKind::NotFound,
-                "cartella home non trovata (HOME o USERPROFILE)",
+                "home directory not found (HOME or USERPROFILE)",
             )
         })?;
     let dir = PathBuf::from(home).join("h6022-recordings");
@@ -169,12 +169,12 @@ impl Tally {
             && (ch2.sample_rate() != rate || ch2.len() != frame.ch1.len())
         {
             return Err(invalid_input(
-                "canali con frequenza o numero di campioni diversi",
+                "channels with different rate or sample count",
             ));
         }
         match self.layout {
             Some(layout) if layout != (rate, channels) => Err(invalid_input(format!(
-                "frame diverso dal primo: {rate} Hz e {channels} canali, attesi {} Hz e {} canali",
+                "frame differs from the first: {rate} Hz and {channels} channels, expected {} Hz and {} channels",
                 layout.0, layout.1
             ))),
             _ => Ok((rate, channels)),
