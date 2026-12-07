@@ -17,6 +17,15 @@ export const tr = translator({
     decoded: '{n} byte, {e} errori',
     missingMid: 'transizione a metà bit mancante',
     i2cTwo: 'I2C richiede due canali: SCL e SDA',
+    noPresence: 'nessuna presenza',
+    badTiming: 'tempo non valido',
+    necBadTiming: 'NEC: temporizzazione non valida',
+    repeatedStart: 'start ripetuto',
+    necRepeat: 'NEC ripetizione',
+    servoOut: '{ms} ms fuori intervallo',
+    duty: 'duty {d} %',
+    crcExpected: '{rx} atteso {calc}',
+    servo: '{ms} ms ({a}°)',
   },
   en: {
     dc: 'Constant level, vac_rms {v} mV',
@@ -31,6 +40,15 @@ export const tr = translator({
     decoded: '{n} bytes, {e} errors',
     missingMid: 'missing mid-bit transition',
     i2cTwo: 'I2C needs two channels: SCL and SDA',
+    noPresence: 'no presence',
+    badTiming: 'invalid timing',
+    necBadTiming: 'NEC: invalid timing',
+    repeatedStart: 'repeated start',
+    necRepeat: 'NEC repeat',
+    servoOut: '{ms} ms out of range',
+    duty: 'duty {d} %',
+    crcExpected: '{rx} expected {calc}',
+    servo: '{ms} ms ({a}°)',
   },
   fr: {
     dc: 'Niveau constant, vac_rms {v} mV',
@@ -45,6 +63,15 @@ export const tr = translator({
     decoded: '{n} octets, {e} erreurs',
     missingMid: 'transition au milieu du bit manquante',
     i2cTwo: 'I2C nécessite deux canaux : SCL et SDA',
+    noPresence: 'aucune présence',
+    badTiming: 'temporisation invalide',
+    necBadTiming: 'NEC : temporisation invalide',
+    repeatedStart: 'start répété',
+    necRepeat: 'NEC répétition',
+    servoOut: '{ms} ms hors plage',
+    duty: 'rapport cyclique {d} %',
+    crcExpected: '{rx} attendu {calc}',
+    servo: '{ms} ms ({a}°)',
   },
   es: {
     dc: 'Nivel constante, vac_rms {v} mV',
@@ -59,6 +86,15 @@ export const tr = translator({
     decoded: '{n} bytes, {e} errores',
     missingMid: 'falta la transición a mitad del bit',
     i2cTwo: 'I2C necesita dos canales: SCL y SDA',
+    noPresence: 'sin presencia',
+    badTiming: 'temporización no válida',
+    necBadTiming: 'NEC: temporización no válida',
+    repeatedStart: 'start repetido',
+    necRepeat: 'NEC repetición',
+    servoOut: '{ms} ms fuera de rango',
+    duty: 'ciclo de trabajo {d} %',
+    crcExpected: '{rx} esperado {calc}',
+    servo: '{ms} ms ({a}°)',
   },
   de: {
     dc: 'Konstanter Pegel, vac_rms {v} mV',
@@ -73,6 +109,15 @@ export const tr = translator({
     decoded: '{n} Bytes, {e} Fehler',
     missingMid: 'Übergang in der Bitmitte fehlt',
     i2cTwo: 'I2C braucht zwei Kanäle: SCL und SDA',
+    noPresence: 'keine Präsenz',
+    badTiming: 'ungültiges Timing',
+    necBadTiming: 'NEC: ungültiges Timing',
+    repeatedStart: 'wiederholter Start',
+    necRepeat: 'NEC-Wiederholung',
+    servoOut: '{ms} ms außerhalb des Bereichs',
+    duty: 'Tastverhältnis {d} %',
+    crcExpected: '{rx} erwartet {calc}',
+    servo: '{ms} ms ({a}°)',
   },
 })
 
@@ -122,10 +167,28 @@ export function decodeSummaryText(view: DecodeView): string {
 const FIXED: Record<string, Key> = {
   'missing mid-bit transition': 'missingMid',
   'I2C needs two channels: SCL and SDA': 'i2cTwo',
+  'no presence': 'noPresence',
+  'invalid timing': 'badTiming',
+  'NEC: invalid timing': 'necBadTiming',
+  'repeated start': 'repeatedStart',
+  'NEC repeat': 'necRepeat',
 }
 
-/** Testi fissi del decoder (annotazioni ed errori). */
+/** Testi del decoder con numeri: il server usa il punto decimale, qui si usa quello della lingua. */
+const PATTERNS: [RegExp, (m: RegExpExecArray) => string][] = [
+  [/^(\d+\.\d+) ms \((\d+)°\)$/, (m) => tr('servo', { ms: num(Number(m[1]), 2), a: m[2] })],
+  [/^(\d+\.\d+) ms out of range$/, (m) => tr('servoOut', { ms: num(Number(m[1]), 2) })],
+  [/^duty (\d+\.\d+) %$/, (m) => tr('duty', { d: num(Number(m[1]), 1) })],
+  [/^(0x[0-9A-F]+) expected (0x[0-9A-F]+)$/, (m) => tr('crcExpected', { rx: m[1], calc: m[2] })],
+]
+
+/** Testi del decoder (annotazioni ed errori) nella lingua corrente; un testo sconosciuto resta com'è. */
 export function backendText(text: string): string {
   const key = FIXED[text]
-  return key ? tr(key) : text
+  if (key) return tr(key)
+  for (const [re, render] of PATTERNS) {
+    const m = re.exec(text)
+    if (m) return render(m)
+  }
+  return text
 }

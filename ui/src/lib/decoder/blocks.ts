@@ -67,8 +67,8 @@ export function stripBlocks(
 
     const isError = a.error || a.kind === 'error'
     const [bg, fg] = isError ? ERROR_COLORS : (PALETTE.get(a.kind) ?? DEFAULT_COLORS)
-    const fits = (width / 100) * widthPx >= a.text.length * CHAR_PX + PADDING_PX
     const label = backendText(a.text)
+    const fits = (width / 100) * widthPx >= label.length * CHAR_PX + PADDING_PX
     const text = fits ? label : ''
     const title = isError ? (label ? tr('errorTitleText', { text: label }) : tr('errorTitle')) : label
 
