@@ -54,7 +54,7 @@ impl FrameWriter for WavWriter {
         let samples = frame.ch1.len() as u64;
         let total = (self.tally.samples_per_channel + samples) * u64::from(channels) * 4;
         if total > MAX_DATA {
-            return Err(invalid_input("WAV oltre 4 GiB"));
+            return Err(invalid_input("WAV over 4 GiB"));
         }
         let ch2 = frame.ch2.as_ref().map(|c| c.volts());
         // WAV intercalato: per ogni campione, un valore per canale.
@@ -72,7 +72,7 @@ impl FrameWriter for WavWriter {
         let this = *self;
         let (rate, channels) = this.tally.layout();
         let data = this.tally.samples_per_channel * u64::from(channels) * 4;
-        let data = u32::try_from(data).map_err(|_| invalid_input("WAV oltre 4 GiB"))?;
+        let data = u32::try_from(data).map_err(|_| invalid_input("WAV over 4 GiB"))?;
         let mut file = this.out.into_inner().map_err(|e| e.into_error())?;
         file.seek(SeekFrom::Start(0))?;
         file.write_all(&header(u16::from(channels), rate.round() as u32, data))?;

@@ -37,8 +37,8 @@ const STOP_WAIT: Duration = Duration::from_secs(300);
 const RETRY_EVERY: Duration = Duration::from_secs(2);
 /// Ogni quanto il thread del link controlla comandi, messaggi e riconnessione.
 const TICK: Duration = Duration::from_millis(10);
-const UNREACHABLE: &str = "server non raggiungibile";
-const BAD_TOKEN: &str = "token mancante o errato";
+const UNREACHABLE: &str = "server unreachable";
+const BAD_TOKEN: &str = "token missing or wrong";
 
 type Ws = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
@@ -163,7 +163,7 @@ pub fn connect(target: &RemoteTarget) -> Result<RemoteLink, String> {
     let thread = thread::Builder::new()
         .name("h6022-link".into())
         .spawn(move || runtime.block_on(link.run(inbox)))
-        .map_err(|e| format!("thread del link: {e}"))?;
+        .map_err(|e| format!("link thread: {e}"))?;
     Ok(RemoteLink {
         target: target.clone(),
         engine,
@@ -190,12 +190,12 @@ impl RemoteLink {
 
     pub fn record_start(&self, params: RecordParams) -> Result<RecordingView, String> {
         let value = self.request(RecordCmd::Start(params))?;
-        serde_json::from_value(value).map_err(|e| format!("risposta non valida: {e}"))
+        serde_json::from_value(value).map_err(|e| format!("invalid response: {e}"))
     }
 
     pub fn record_stop(&self) -> Result<RecordStopResult, String> {
         let value = self.request(RecordCmd::Stop)?;
-        serde_json::from_value(value).map_err(|e| format!("risposta non valida: {e}"))
+        serde_json::from_value(value).map_err(|e| format!("invalid response: {e}"))
     }
 
     fn request(&self, cmd: RecordCmd) -> Result<Value, String> {
@@ -203,10 +203,10 @@ impl RemoteLink {
         let (reply, answer) = mpsc::channel();
         self.commands
             .send(Command::Record(cmd, reply))
-            .map_err(|_| "collegamento chiuso".to_string())?;
+            .map_err(|_| "link closed".to_string())?;
         answer
             .recv_timeout(wait)
-            .map_err(|_| "nessuna risposta dal server".to_string())?
+            .map_err(|_| "no response from the server".to_string())?
     }
 
     /// Chiude il link e il motore. Si chiama anche sul `RemoteLink` condiviso: il thread si ferma da solo.
@@ -277,7 +277,7 @@ impl Link {
             self.pending
                 .insert(id, (Instant::now(), wait, Waiter::Record(reply)));
         } else {
-            let _ = reply.send(Err("collegamento non attivo".to_string()));
+            let _ = reply.send(Err("link not active".to_string()));
         }
     }
 
@@ -328,11 +328,11 @@ impl Link {
                 Ok(ServerMsg::Status { status }) => self.apply(status),
                 Ok(ServerMsg::Reply { id, error, result }) => self.resolve(id, error, result),
                 Ok(ServerMsg::Hello { .. }) => {}
-                Err(e) => eprintln!("link: messaggio non valido: {e}"),
+                Err(e) => eprintln!("link: invalid message: {e}"),
             },
             WsMessage::Binary(bytes) => match decode_link_frame(&bytes) {
                 Ok(frame) => self.driver.publish(frame),
-                Err(e) => eprintln!("link: frame non valido: {e}"),
+                Err(e) => eprintln!("link: invalid frame: {e}"),
             },
             WsMessage::Close(_) => return false,
             _ => {}
@@ -373,7 +373,7 @@ impl Link {
         self.next_retry = Instant::now() + RETRY_EVERY;
         self.set_state(|s| s.connected = false);
         for (_, (_, _, waiter)) in self.pending.drain() {
-            waiter.fail("collegamento perso");
+            waiter.fail("link lost");
         }
     }
 
@@ -387,7 +387,7 @@ impl Link {
             .collect();
         for id in late {
             if let Some((_, _, waiter)) = self.pending.remove(&id) {
-                waiter.fail("nessuna risposta dal server");
+                waiter.fail("no response from the server");
             }
         }
     }
@@ -443,10 +443,10 @@ async fn check_health(target: &RemoteTarget) -> Result<(), String> {
 async fn open_socket(target: &RemoteTarget) -> Result<Opened, String> {
     let mut request = format!("ws://{}:{}/link", target.host, target.port)
         .into_client_request()
-        .map_err(|e| format!("indirizzo non valido: {e}"))?;
+        .map_err(|e| format!("invalid address: {e}"))?;
     if let Some(token) = &target.token {
         let value = HeaderValue::from_str(&format!("Bearer {token}"))
-            .map_err(|e| format!("token non valido: {e}"))?;
+            .map_err(|e| format!("invalid token: {e}"))?;
         request.headers_mut().insert(AUTHORIZATION, value);
     }
     let (mut ws, _) = tokio::time::timeout(HELLO_WAIT, connect_async(request))
@@ -455,10 +455,10 @@ async fn open_socket(target: &RemoteTarget) -> Result<Opened, String> {
         .map_err(connect_error)?;
     let (version, protocol, source, status) = tokio::time::timeout(HELLO_WAIT, read_hello(&mut ws))
         .await
-        .map_err(|_| "Hello non ricevuto entro 5 secondi".to_string())??;
+        .map_err(|_| "Hello not received within 5 seconds".to_string())??;
     if protocol != LINK_PROTOCOL {
         return Err(format!(
-            "protocollo {protocol} non supportato: serve {LINK_PROTOCOL}"
+            "protocol {protocol} not supported: {LINK_PROTOCOL} is required"
         ));
     }
     Ok(Opened {
@@ -482,13 +482,13 @@ async fn read_hello(ws: &mut Ws) -> Result<(String, u32, String, LinkStatus), St
             return Ok((version, protocol, source, status));
         }
     }
-    Err("connessione chiusa prima di Hello".to_string())
+    Err("connection closed before Hello".to_string())
 }
 
 fn connect_error(err: tungstenite::Error) -> String {
     match err {
         tungstenite::Error::Http(res) if res.status().as_u16() == 401 => BAD_TOKEN.to_string(),
-        other => format!("collegamento /link non riuscito: {other}"),
+        other => format!("/link connection failed: {other}"),
     }
 }
 
@@ -502,7 +502,7 @@ async fn list_async(target: &RemoteTarget) -> Result<Vec<RemoteRecording>, Strin
         .await
         .map_err(|_| UNREACHABLE.to_string())?;
     let body = check(res).await?.bytes().await.map_err(|e| e.to_string())?;
-    serde_json::from_slice(&body).map_err(|e| format!("elenco non valido: {e}"))
+    serde_json::from_slice(&body).map_err(|e| format!("invalid list: {e}"))
 }
 
 /// Scarica `name` in `dest`, riprendendo da `dest` + ".part" se esiste. Controlla lo SHA-256
@@ -542,8 +542,8 @@ fn download_here(
     }
     let bytes = fs::metadata(&part)
         .map(|m| m.len())
-        .map_err(|e| format!("lettura {}: {e}", part.display()))?;
-    fs::rename(&part, dest).map_err(|e| format!("spostamento in {}: {e}", dest.display()))?;
+        .map_err(|e| format!("read {}: {e}", part.display()))?;
+    fs::rename(&part, dest).map_err(|e| format!("move to {}: {e}", dest.display()))?;
     Ok(bytes)
 }
 
@@ -556,7 +556,7 @@ fn verify(part: &Path, sha256: Option<&str>) -> Result<(), String> {
         Ok(())
     } else {
         Err(format!(
-            "SHA-256 diverso: atteso {expected}, ottenuto {actual}"
+            "SHA-256 mismatch: expected {expected}, got {actual}"
         ))
     }
 }
@@ -577,7 +577,7 @@ async fn fetch(
         }
         // Il .part è oltre la fine del file sul server: si riparte da zero al prossimo tentativo.
         let _ = fs::remove_file(part);
-        return Err("ripresa non valida: riprova il download".to_string());
+        return Err("invalid resume: retry the download".to_string());
     }
     let mut resumed = have > 0 && res.status().as_u16() == 206;
     if resumed && content_range_start(&res) != Some(have) {
@@ -598,14 +598,14 @@ async fn fetch(
     progress(done, total);
     let mut stream = res.bytes_stream();
     while let Some(chunk) = stream.next().await {
-        let chunk = chunk.map_err(|e| format!("download interrotto: {e}"))?;
+        let chunk = chunk.map_err(|e| format!("download interrupted: {e}"))?;
         file.write_all(&chunk)
-            .map_err(|e| format!("scrittura {}: {e}", part.display()))?;
+            .map_err(|e| format!("write {}: {e}", part.display()))?;
         done += chunk.len() as u64;
         progress(done, total);
     }
     file.flush()
-        .map_err(|e| format!("scrittura {}: {e}", part.display()))?;
+        .map_err(|e| format!("write {}: {e}", part.display()))?;
     Ok(())
 }
 
@@ -713,7 +713,7 @@ fn check_name(name: &str) -> Result<(), String> {
             .chars()
             .any(|c| matches!(c, '/' | '\\' | '?' | '#' | '%') || c.is_control());
     if bad {
-        Err(format!("nome di registrazione non valido: {name:?}"))
+        Err(format!("invalid recording name: {name:?}"))
     } else {
         Ok(())
     }
@@ -726,10 +726,9 @@ fn part_path(dest: &Path) -> PathBuf {
 }
 
 fn file_sha256(path: &Path) -> Result<String, String> {
-    let mut file = File::open(path).map_err(|e| format!("lettura {}: {e}", path.display()))?;
+    let mut file = File::open(path).map_err(|e| format!("read {}: {e}", path.display()))?;
     let mut hasher = Sha256::new();
-    std::io::copy(&mut file, &mut hasher)
-        .map_err(|e| format!("lettura {}: {e}", path.display()))?;
+    std::io::copy(&mut file, &mut hasher).map_err(|e| format!("read {}: {e}", path.display()))?;
     Ok(hasher
         .finalize()
         .iter()

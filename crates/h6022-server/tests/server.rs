@@ -176,7 +176,7 @@ mod proxy {
                 .unwrap();
             assert_eq!(down.is_error, Some(true));
             let text = serde_json::to_string(&down).unwrap();
-            assert!(text.contains("avviare l'app"), "risposta: {text}");
+            assert!(text.contains("start the app"), "risposta: {text}");
 
             let engine =
                 Engine::start(Box::new(SimulatedSource::bench_default()), config()).unwrap();

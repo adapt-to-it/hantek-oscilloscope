@@ -3,6 +3,7 @@
   import type { ClassificationView, DecoderSettings, FilterType, MathOp, RecordingView, ToolSettings, ViewMode, ViewSettings } from '../../types'
   import { CH_COLORS } from '../../types'
   import { classify } from '../../api'
+  import { classificationText } from '../../i18n/msg/rust'
   import { formatHz } from '../format'
   import Tip from '../../help/Tip.svelte'
   import FileSection from '../controls/FileSection.svelte'
@@ -122,7 +123,7 @@
                   <span style="padding:3px 8px;border-radius:999px;font-size:12px;font-weight:600;{chipStyle(chip === highlight)}">{chipLabel(chip)}</span>
                 {/each}
               </div>
-              <span class="mono" style="font-size:12px;color:#c3cad4">{result.summary}</span>
+              <span class="mono" style="font-size:12px;color:#c3cad4">{classificationText(result)}</span>
             {:else if result === null}
               <span style="font-size:12px;color:#8a94a1">{tr('classNoFrames')}</span>
             {:else}

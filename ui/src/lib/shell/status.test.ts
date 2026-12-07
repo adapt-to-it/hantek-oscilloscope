@@ -49,7 +49,7 @@ describe('runPill', () => {
 
 describe('mcpChip', () => {
   it('MCP spento per remoto o senza sorgente: grigio, senza ripetere MCP', () => {
-    for (const server of ['MCP disattivato in modalità remota', 'MCP disattivato: nessuna sorgente']) {
+    for (const server of ['MCP disabled in remote mode', 'MCP disabled: no source']) {
       const chip = mcpChip(server)
       expect(chip.color).toBe('#9aa3af')
       expect(chip.text.match(/MCP/g)).toHaveLength(1)
@@ -61,8 +61,8 @@ describe('mcpChip', () => {
   })
 
   it('distingue server spento e server non avviato', () => {
-    expect(mcpChip('MCP disattivato')).toEqual({ text: 'MCP spento', color: '#9aa3af' })
-    expect(mcpChip('MCP non avviato: porta occupata'))
+    expect(mcpChip('MCP disabled')).toEqual({ text: 'MCP spento', color: '#9aa3af' })
+    expect(mcpChip('MCP not started: porta occupata'))
       .toEqual({ text: 'MCP: porta occupata', color: '#ff7a6b' })
   })
 })

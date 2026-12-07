@@ -113,9 +113,10 @@ impl Proxy {
         up.client = None;
         let addr = self.config.addr;
         if !self.port_open().await {
-            let spawn = self.config.spawn.as_ref().ok_or_else(|| {
-                format!("Nessun server su {addr}: avviare l'app o `h6022 serve`.")
-            })?;
+            let spawn =
+                self.config.spawn.as_ref().ok_or_else(|| {
+                    format!("No server at {addr}: start the app or `h6022 serve`.")
+                })?;
             up.child = None;
             let child = Command::new(&spawn.program)
                 .args(&spawn.args)
@@ -123,7 +124,7 @@ impl Proxy {
                 .stdout(std::process::Stdio::null())
                 .stderr(std::process::Stdio::null())
                 .spawn()
-                .map_err(|e| format!("Avvio del server ({}) non riuscito: {e}", spawn.program))?;
+                .map_err(|e| format!("Starting the server ({}) failed: {e}", spawn.program))?;
             up.child = Some(ChildGuard::new(child));
             let start = Instant::now();
             while !self.port_open().await {
@@ -132,13 +133,13 @@ impl Proxy {
                 {
                     up.child = None;
                     return Err(format!(
-                        "Il server è terminato subito ({status}). Dispositivo collegato e libero? \
-                         Avviare l'app o `h6022 serve` a mano per vedere l'errore."
+                        "The server exited right away ({status}). Is the device connected and free? \
+                         Start the app or `h6022 serve` by hand to see the error."
                     ));
                 }
                 if start.elapsed() > START_TIMEOUT {
                     return Err(format!(
-                        "Il server non risponde su {addr} dopo {START_TIMEOUT:?}."
+                        "The server does not answer at {addr} after {START_TIMEOUT:?}."
                     ));
                 }
                 tokio::time::sleep(Duration::from_millis(100)).await;
@@ -157,7 +158,7 @@ impl Proxy {
                 Err(_) if up.child.is_some() && start.elapsed() < START_TIMEOUT => {
                     tokio::time::sleep(Duration::from_millis(100)).await;
                 }
-                Err(e) => return Err(format!("Collegamento a {addr}: {e}")),
+                Err(e) => return Err(format!("Connecting to {addr}: {e}")),
             }
         }
     }
@@ -202,7 +203,7 @@ impl Proxy {
         let mut request = CallToolRequestParams::new(name.to_string());
         request.arguments = Some(arguments);
         let CallToolResponse::Complete(result) = self.forward(request).await? else {
-            return Err(format!("{name}: risposta non supportata dal client"));
+            return Err(format!("{name}: response not supported by the client"));
         };
         let text = || {
             let parts: Vec<&str> = result
@@ -241,7 +242,7 @@ impl Proxy {
 impl ServerHandler for Proxy {
     fn get_info(&self) -> ServerConfig {
         ServerConfig::new(ServerCapabilities::builder().enable_tools().build()).with_instructions(
-            "Oscilloscopio Hantek 6022BE. Il server viene avviato al primo uso se l'app non è aperta.",
+            "Hantek 6022BE oscilloscope. The server starts on first use if the app is not open.",
         )
     }
 

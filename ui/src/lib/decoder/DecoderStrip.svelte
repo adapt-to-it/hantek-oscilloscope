@@ -3,6 +3,7 @@
   // Striscia dei frame decodificati sulla finestra del display. Solo presentazione: nessuna chiamata di rete.
   import type { DecodeView } from '../types'
   import { stripBlocks } from './blocks'
+  import { backendText, decodeSummaryText } from '../i18n/msg/rust'
   import { tr } from '../i18n/msg/display'
 
   interface Props {
@@ -50,10 +51,10 @@
   </div>
 
   {#if error}
-    <div role="alert" style="padding:6px 10px;border-radius:6px;background:#3a1714;color:#ffb3a6;font-size:13px">{error}</div>
+    <div role="alert" style="padding:6px 10px;border-radius:6px;background:#3a1714;color:#ffb3a6;font-size:13px">{backendText(error)}</div>
   {/if}
 
   {#if view}
-    <div class="mono" style="font-size:12px;color:#c3cad4">{view.truncated ? tr('summaryTruncated', { summary: view.summary }) : view.summary}</div>
+    <div class="mono" style="font-size:12px;color:#c3cad4">{view.truncated ? tr('summaryTruncated', { summary: decodeSummaryText(view) }) : decodeSummaryText(view)}</div>
   {/if}
 </section>

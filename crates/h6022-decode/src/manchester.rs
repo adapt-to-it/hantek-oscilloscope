@@ -95,8 +95,7 @@ pub fn decode(trace: &LogicTrace, bit_period_s: Option<f64>, ieee: bool) -> Vec<
         });
         if v.is_none() {
             out.push(
-                Annotation::new(at(s), at(e), "error", "transizione a metà bit mancante")
-                    .as_error(),
+                Annotation::new(at(s), at(e), "error", "missing mid-bit transition").as_error(),
             );
         }
     }

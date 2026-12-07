@@ -1,5 +1,6 @@
 import type { AnnotationView } from '../types'
 import { tr } from '../i18n/msg/display'
+import { backendText } from '../i18n/msg/rust'
 
 export interface StripBlock {
   /** Inizio del blocco, in percentuale della finestra (0..100). */
@@ -66,9 +67,10 @@ export function stripBlocks(
 
     const isError = a.error || a.kind === 'error'
     const [bg, fg] = isError ? ERROR_COLORS : (PALETTE.get(a.kind) ?? DEFAULT_COLORS)
-    const fits = (width / 100) * widthPx >= a.text.length * CHAR_PX + PADDING_PX
-    const text = fits ? a.text : ''
-    const title = isError ? (a.text ? tr('errorTitleText', { text: a.text }) : tr('errorTitle')) : a.text
+    const label = backendText(a.text)
+    const fits = (width / 100) * widthPx >= label.length * CHAR_PX + PADDING_PX
+    const text = fits ? label : ''
+    const title = isError ? (label ? tr('errorTitleText', { text: label }) : tr('errorTitle')) : label
 
     blocks.push({ left, width, text, bg, fg, title })
   }

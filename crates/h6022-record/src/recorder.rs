@@ -80,9 +80,9 @@ impl Recorder {
             .thread
             .take()
             .expect("il thread è presente fino a stop");
-        let writer = handle.join().map_err(|_| {
-            io::Error::other("il thread di registrazione è terminato in modo anomalo")
-        })?;
+        let writer = handle
+            .join()
+            .map_err(|_| io::Error::other("the recording thread ended abnormally"))?;
         let summary = writer.finish();
         let error = lock(&self.progress).error.clone();
         match error {

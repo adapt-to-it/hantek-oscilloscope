@@ -1,6 +1,9 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 import type { AnnotationView } from '../types'
+import { setLocale } from '../i18n/i18n.svelte'
 import { stripBlocks } from './blocks'
+
+afterEach(() => setLocale('it'))
 
 /** Annotazione con i campi di default; i test sovrascrivono solo ciò che conta. */
 function ann(start_s: number, end_s: number, extra: Partial<AnnotationView> = {}): AnnotationView {
@@ -51,6 +54,19 @@ describe('stripBlocks', () => {
     // Stessa annotazione su 1000 px: 100 px, il testo entra.
     const [wide] = stripBlocks([ann(0, 1, { text: 'ABCDEFGH' })], 0, 10, 1000)
     expect(wide.text).toBe('ABCDEFGH')
+  })
+
+  it('misura il testo tradotto, non quello del server', () => {
+    // "missing mid-bit transition": 26 caratteri, 26 * 7,5 + 10 = 205 px.
+    // In italiano "transizione a metà bit mancante": 31 caratteri, 242,5 px.
+    // 10 % di 2200 px = 220 px: entra l'inglese, non l'italiano.
+    setLocale('en')
+    const [en] = stripBlocks([ann(0, 1, { kind: 'error', error: true, text: 'missing mid-bit transition' })], 0, 10, 2200)
+    expect(en.text).toBe('missing mid-bit transition')
+    setLocale('it')
+    const [it] = stripBlocks([ann(0, 1, { kind: 'error', error: true, text: 'missing mid-bit transition' })], 0, 10, 2200)
+    expect(it.text).toBe('')
+    expect(it.title).toBe('Errore: transizione a metà bit mancante')
   })
 
   it('usa i colori di error per kind "error" o error=true', () => {

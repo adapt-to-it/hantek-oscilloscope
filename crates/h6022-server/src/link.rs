@@ -52,13 +52,13 @@ pub fn encode_link_frame(frame: &Frame) -> Vec<u8> {
 
 /// Inverso di `encode_link_frame`; accetta campioni `H6022WS2` e `H6022WS1`.
 pub fn decode_link_frame(bytes: &[u8]) -> Result<Frame, String> {
-    let (len, rest) = bytes.split_first_chunk::<4>().ok_or("frame troppo corto")?;
+    let (len, rest) = bytes.split_first_chunk::<4>().ok_or("frame too short")?;
     let meta_len = u32::from_le_bytes(*len) as usize;
-    let meta_bytes = rest.get(..meta_len).ok_or("metadati troncati")?;
+    let meta_bytes = rest.get(..meta_len).ok_or("metadata truncated")?;
     let meta: FrameMeta =
-        serde_json::from_slice(meta_bytes).map_err(|e| format!("metadati non validi: {e}"))?;
+        serde_json::from_slice(meta_bytes).map_err(|e| format!("invalid metadata: {e}"))?;
     let mut channels = decode_channels(&rest[meta_len..])?.into_iter();
-    let ch1 = channels.next().ok_or("nessun canale")?;
+    let ch1 = channels.next().ok_or("no channel")?;
     let ch2 = channels.next();
     Ok(Frame {
         sequence: meta.sequence,
@@ -73,7 +73,7 @@ pub fn decode_link_frame(bytes: &[u8]) -> Result<Frame, String> {
 /// Decodifica intestazione e campioni di `encode_frame_u8` o `encode_frame`.
 fn decode_channels(bytes: &[u8]) -> Result<Vec<ChannelSamples>, String> {
     if bytes.len() < HEADER_LEN {
-        return Err("intestazione del frame troncata".into());
+        return Err("frame header truncated".into());
     }
     let magic = &bytes[..8];
     let wide = if magic == MAGIC_U8.as_slice() {
@@ -81,7 +81,7 @@ fn decode_channels(bytes: &[u8]) -> Result<Vec<ChannelSamples>, String> {
     } else if magic == MAGIC.as_slice() {
         false
     } else {
-        return Err("magic del frame sconosciuto".into());
+        return Err("unknown frame magic".into());
     };
     let sample_rate = f64::from_le_bytes(read(bytes, 16)?);
     let t0 = f64::from_le_bytes(read(bytes, 24)?);
@@ -89,7 +89,7 @@ fn decode_channels(bytes: &[u8]) -> Result<Vec<ChannelSamples>, String> {
     let count: usize = match bytes[36] {
         1 => 1,
         2 => 2,
-        _ => return Err("numero di canali non valido".into()),
+        _ => return Err("invalid number of channels".into()),
     };
     // WS2: scala di 8 byte per canale, poi i codici. WS1: `len` f32 per canale.
     let per_channel = if wide {
@@ -97,13 +97,11 @@ fn decode_channels(bytes: &[u8]) -> Result<Vec<ChannelSamples>, String> {
     } else {
         len.checked_mul(4)
     }
-    .ok_or("frame troppo grande")?;
+    .ok_or("frame too large")?;
     let body = &bytes[HEADER_LEN..];
-    let expected = count
-        .checked_mul(per_channel)
-        .ok_or("frame troppo grande")?;
+    let expected = count.checked_mul(per_channel).ok_or("frame too large")?;
     if body.len() != expected {
-        return Err("lunghezza del frame non coerente con l'intestazione".into());
+        return Err("frame length does not match the header".into());
     }
     let mut out = Vec::with_capacity(count);
     for i in 0..count {
@@ -140,7 +138,7 @@ fn read<const N: usize>(bytes: &[u8], at: usize) -> Result<[u8; N], String> {
     bytes
         .get(at..at + N)
         .and_then(|s| s.try_into().ok())
-        .ok_or_else(|| "intestazione del frame troncata".to_string())
+        .ok_or_else(|| "frame header truncated".to_string())
 }
 
 /// Handler di `/link`.
@@ -301,14 +299,14 @@ async fn command(
             let res = offload(move || {
                 let recorder = lock_slot(&slot)
                     .take()
-                    .ok_or_else(|| "nessuna registrazione attiva".to_string())?;
+                    .ok_or_else(|| "no recording is active".to_string())?;
                 // Lo stop aspetta il thread di scrittura e svuota i buffer su disco.
                 let summary = recorder.stop().map_err(|e| e.to_string())?;
                 let dir = recordings_dir().map_err(|e| e.to_string())?;
                 let name = summary
                     .path
                     .strip_prefix(&dir)
-                    .map_err(|_| "registrazione fuori dalla cartella".to_string())?
+                    .map_err(|_| "recording outside the folder".to_string())?
                     .to_string_lossy()
                     .into_owned();
                 let bytes = std::fs::metadata(&summary.path)

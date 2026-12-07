@@ -45,7 +45,7 @@ fn main() {
                 (engine, "hardware", Some(firmware))
             }
             Err(e) => {
-                eprintln!("dispositivo non disponibile ({e}): nessuna sorgente");
+                eprintln!("device not available ({e}): no source");
                 (state::spawn_idle(config), "none", None)
             }
         }

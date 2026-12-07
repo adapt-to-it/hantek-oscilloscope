@@ -153,18 +153,18 @@ pub fn install(
 pub fn start_server(state: &AppState) {
     let source = state.source.lock().unwrap().clone();
     if !state.with_server {
-        set_server_status(state, "MCP disattivato");
+        set_server_status(state, "MCP disabled");
         return;
     }
     let name: &'static str = match source.as_str() {
         "hardware" => "hardware",
         "simulator" => "simulator",
         "remote" => {
-            set_server_status(state, "MCP disattivato in modalità remota");
+            set_server_status(state, "MCP disabled in remote mode");
             return;
         }
         _ => {
-            set_server_status(state, "MCP disattivato: nessuna sorgente");
+            set_server_status(state, "MCP disabled: no source");
             return;
         }
     };
@@ -179,7 +179,7 @@ pub fn start_server(state: &AppState) {
             *state.server.lock().unwrap() = Some(server);
             status
         }
-        Err(e) => format!("MCP non avviato: {e}"),
+        Err(e) => format!("MCP not started: {e}"),
     };
     set_server_status(state, &status);
 }
