@@ -146,9 +146,12 @@ impl Transport for NusbTransport {
         // nusb richiede una lunghezza multipla della dimensione massima del pacchetto.
         let packet = ep.max_packet_size().max(1);
         let size = transfer_size.div_ceil(packet) * packet;
+        // Buffer dello heap, non `ep.allocate`: su Linux questo dà memoria mappata dal kernel,
+        // che sulle schede ARM non è nella cache. Leggerla costa 10-17 volte di più
+        // (Orange Pi Lite 38 contro 360 MB/s, Rock 3A 113 contro 1500) e a due canali sopra
+        // i 16 MS/s il lettore USB satura un core. Fuori da Linux `allocate` è già `Buffer::new`.
         for _ in 0..queue_depth.max(1) {
-            let buf = ep.allocate(size);
-            ep.submit(buf);
+            ep.submit(nusb::transfer::Buffer::new(size));
         }
         Ok(NusbBulk { ep })
     }
