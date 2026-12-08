@@ -3,6 +3,25 @@
 Changes in each release of Hantek Oscilloscope. The installers are on the
 [Releases](https://github.com/adapt-to-it/hantek-oscilloscope/releases) page.
 
+## 0.2.13
+
+### Added
+- Android app: the oscilloscope on the phone's USB port (OTG). The "Oscilloscope on the USB port"
+  button on the connect screen asks Android for access, loads the firmware and starts the
+  capture on the phone itself, with no computer in between. Android asks for access twice the
+  first time, before and after the firmware is loaded. A USB-C hub with a video output can keep
+  dropping the device every few seconds: a plain OTG adapter is stable.
+
+### Changed
+- Android app: lighter display. The trace is refreshed 30 times a second instead of 60, stops
+  while the app is in the background and travels in a frame half the size. On the test phone the
+  app uses about half the CPU it used before; the desktop app keeps 60 frames a second.
+
+### Fixed
+- Android app: after a reload of the page the trace no longer stays on "Waiting for data".
+- Android app: a USB access dialog closed without an answer no longer leaves the connect button
+  stuck on "Connecting".
+
 ## 0.2.12
 
 ### Added
