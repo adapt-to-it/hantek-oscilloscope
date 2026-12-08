@@ -130,6 +130,8 @@ struct Link {
     next_retry: Instant,
     /// Richiesta, attesa massima e chi attende la risposta.
     pending: HashMap<u64, (Instant, Duration, Waiter)>,
+    /// Ultimo frame ricevuto e non ancora confermato con `FrameAck`.
+    unacked: Option<u64>,
 }
 
 /// Verifica `/health` (token, versione), apre `/link`, attende `Hello` e avvia il thread del link.
@@ -158,6 +160,7 @@ pub fn connect(target: &RemoteTarget) -> Result<RemoteLink, String> {
         next_id: 0,
         next_retry: Instant::now(),
         pending: HashMap::new(),
+        unacked: None,
     };
     // Il socket è stato aperto nel runtime che ora gira nel thread: il runtime si sposta con lui.
     let thread = thread::Builder::new()
@@ -259,6 +262,10 @@ impl Link {
                 }
             }
             self.receive();
+            // Un ack per tutti i frame letti in questo giro: conferma anche i precedenti.
+            if let Some(sequence) = self.unacked.take() {
+                self.send(&ClientMsg::FrameAck { sequence }).await;
+            }
             self.expire();
             if self.ws.is_none() {
                 self.reconnect().await;
@@ -331,7 +338,10 @@ impl Link {
                 Err(e) => eprintln!("link: invalid message: {e}"),
             },
             WsMessage::Binary(bytes) => match decode_link_frame(&bytes) {
-                Ok(frame) => self.driver.publish(frame),
+                Ok(frame) => {
+                    self.unacked = Some(frame.sequence);
+                    self.driver.publish(frame);
+                }
                 Err(e) => eprintln!("link: invalid frame: {e}"),
             },
             WsMessage::Close(_) => return false,
