@@ -16,9 +16,12 @@
     tEnd: number
     /** Etichetta del canale decodificato, es. "CH1". */
     channelLabel: string
+    /** Variante mobile: riassunto su una riga, perché lo spazio tolto qui lo perde lo schermo. */
+    compact?: boolean
   }
 
-  let { view, error, tStart, tEnd, channelLabel }: Props = $props()
+  let { view, error, tStart, tEnd, channelLabel, compact = false }: Props = $props()
+  const summary = $derived(view ? (view.truncated ? tr('summaryTruncated', { summary: decodeSummaryText(view) }) : decodeSummaryText(view)) : '')
 
   // Larghezza in pixel CSS del contenitore dei blocchi.
   let strip: HTMLDivElement | undefined = $state()
@@ -36,7 +39,7 @@
   })
 </script>
 
-<section class="card" style="padding:10px 12px;display:flex;flex-direction:column;gap:8px">
+<section class="card" style="padding:{compact ? '8px 10px' : '10px 12px'};display:flex;flex-direction:column;gap:{compact ? 6 : 8}px;flex-shrink:0;min-width:0">
   <div style="display:flex;align-items:center;gap:10px;font-size:12px;color:#9aa3af">
     <span style="font-weight:700;color:#e8ebef">{tr('decoderTitle', { name: view ? (PROTOCOLS.find((p) => p.value === view.protocol)?.label ?? view.protocol) : '' })}</span><span>{channelLabel}</span>
   </div>
@@ -55,6 +58,10 @@
   {/if}
 
   {#if view}
-    <div class="mono" style="font-size:12px;color:#c3cad4">{view.truncated ? tr('summaryTruncated', { summary: decodeSummaryText(view) }) : decodeSummaryText(view)}</div>
+    {#if compact}
+      <div class="mono" title={summary} style="font-size:12px;color:#c3cad4;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">{summary}</div>
+    {:else}
+      <div class="mono" style="font-size:12px;color:#c3cad4;overflow-wrap:anywhere">{summary}</div>
+    {/if}
   {/if}
 </section>

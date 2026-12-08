@@ -1,6 +1,6 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { DecoderSettings } from '../../types'
-import { BAUDS, PROTOCOLS, channelLabel, decoderSummary, defaultDecoder, stepBaud, withProtocol } from './decoder'
+import { BAUDS, PROTOCOLS, channelLabel, decoderSummary, defaultDecoder, loadDecoder, saveDecoder, stepBaud, withProtocol } from './decoder'
 
 function settings(patch: Partial<DecoderSettings['params']>, enabled = true): DecoderSettings {
   const base = defaultDecoder()
@@ -154,5 +154,55 @@ describe('channelLabel', () => {
   it('per l\'I2C indica quale canale è SCL e quale SDA', () => {
     expect(channelLabel(settings({ protocol: 'i2c', channel: 1 }).params)).toBe('CH1 = SCL, CH2 = SDA')
     expect(channelLabel(settings({ protocol: 'i2c', channel: 2 }).params)).toBe('CH2 = SCL, CH1 = SDA')
+  })
+})
+
+describe('loadDecoder e saveDecoder', () => {
+  /** localStorage in memoria per un test. */
+  function memoryStorage(initial: Record<string, string> = {}) {
+    const store = { ...initial }
+    vi.stubGlobal('localStorage', {
+      getItem: (k: string) => store[k] ?? null,
+      setItem: (k: string, v: string) => {
+        store[k] = v
+      },
+    })
+    return store
+  }
+
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('senza nulla di salvato restituisce il decoder predefinito', () => {
+    memoryStorage()
+    expect(loadDecoder()).toEqual(defaultDecoder())
+  })
+
+  it('ritrova il decoder salvato, acceso e con i suoi parametri', () => {
+    memoryStorage()
+    const settings: DecoderSettings = { enabled: true, params: { ...defaultDecoder().params, protocol: 'i2c', channel: 2, baud: 9600 } }
+    saveDecoder(settings)
+    expect(loadDecoder()).toEqual(settings)
+  })
+
+  it('con JSON non valido o un protocollo sconosciuto torna al predefinito', () => {
+    memoryStorage({ 'h6022.decoder': '{non json' })
+    expect(loadDecoder()).toEqual(defaultDecoder())
+    memoryStorage({ 'h6022.decoder': JSON.stringify({ enabled: true, params: { protocol: 'spi' } }) })
+    expect(loadDecoder()).toEqual(defaultDecoder())
+  })
+
+  it('completa i campi mancanti e scarta quelli sconosciuti o con valori composti', () => {
+    memoryStorage({
+      'h6022.decoder': JSON.stringify({ enabled: true, params: { protocol: 'uart', baud: 115200, data_bits: [8], extra: 1 } }),
+    })
+    const loaded = loadDecoder()
+    expect(loaded.enabled).toBe(true)
+    expect(loaded.params).toEqual({ ...defaultDecoder().params, baud: 115200 })
+  })
+
+  it('senza localStorage non fallisce', () => {
+    vi.stubGlobal('localStorage', undefined)
+    expect(loadDecoder()).toEqual(defaultDecoder())
+    expect(() => saveDecoder(defaultDecoder())).not.toThrow()
   })
 })

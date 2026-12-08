@@ -24,10 +24,12 @@
   import SpectrumView from './lib/spectrum/SpectrumView.svelte'
   import XyView from './lib/xy/XyView.svelte'
   import DecoderStrip from './lib/decoder/DecoderStrip.svelte'
-  import { channelLabel, defaultDecoder } from './lib/shell/controls/decoder'
+  import { channelLabel, loadDecoder, saveDecoder } from './lib/shell/controls/decoder'
   import MeasureGrid from './lib/measures/MeasureGrid.svelte'
   import { MeasureHistory } from './lib/measures/history'
   import { formatHz } from './lib/shell/format'
+  import MobileShell from './lib/mobile/MobileShell.svelte'
+  import type { PanelTab } from './lib/mobile/types'
   import { tr } from './lib/i18n/msg/display'
   import { tr as trRec } from './lib/i18n/msg/decoder'
   import { fileName } from './lib/shell/controls/file'
@@ -37,6 +39,7 @@
   import HelpLayer from './lib/help/HelpLayer.svelte'
   import { nextMode, shortcutFor, toggleCommand, type RunCommand } from './lib/shell/keys'
   import { pushFps, type FpsSample } from './lib/shell/fps'
+  import { latestSender } from './lib/latest'
 
   const STATUS_INTERVAL_MS = 500
   const ERROR_MS = 5000
@@ -77,15 +80,15 @@
   let status = $state<Status | null>(null)
   let frame = $state<DisplayFrame | null>(null)
   let acq = $state<AcquisitionSettings | null>(null)
-  /** Modifiche locali in volo e modifiche iniziate in tutto: una lettura periodica partita prima
-   *  di una modifica non deve sovrascriverla, anche se la modifica è già finita. */
-  const pending = { acq: 0, view: 0 }
+  /** Modifiche iniziate in tutto: una lettura periodica partita prima di una modifica non deve
+   *  sovrascriverla, anche se la modifica è già finita. */
   const edits = { acq: 0, view: 0 }
   let measures = $state<MeasureSnapshot | null>(null)
   let display = $state<DisplayOptions>({ mode: 'time', window: 'flatTop', logFrequency: false, persistence: false, cursors: 'off', cursorChannel: 0 })
   let spectrum = $state<SpectrumData | null>(null)
   let xy = $state<XyData | null>(null)
-  let decoder = $state<DecoderSettings>(defaultDecoder())
+  // Il decoder riparte com'era all'ultima sessione: protocollo, parametri e acceso o spento.
+  let decoder = $state<DecoderSettings>(loadDecoder())
   let recording = $state<RecordingView | null>(null)
   let decoded = $state<DecodeView | null>(null)
   let decodeError = $state<string | null>(null)
@@ -94,6 +97,16 @@
   let tools = $state<ToolSettings>({ math: 'off', filter: { channel: 0, kind: 'none', cutoffHz: 10e3 } })
   let cursors = $state<CursorPositions>({ t1: -1e-4, t2: 1e-4, v1: 1, v2: -1 })
   let explain = $state(false)
+  // Variante mobile: telefono o tablet (puntatore touch) oppure finestra stretta. Su desktop la finestra Tauri non scende sotto 1024 px.
+  const MOBILE_QUERY = '(pointer: coarse), (max-width: 900px)'
+  let mobile = $state(typeof matchMedia === 'function' && matchMedia(MOBILE_QUERY).matches)
+  $effect(() => {
+    if (typeof matchMedia !== 'function') return
+    const query = matchMedia(MOBILE_QUERY)
+    const update = () => (mobile = query.matches)
+    query.addEventListener('change', update)
+    return () => query.removeEventListener('change', update)
+  })
   const history = new MeasureHistory()
   let historyVersion = $state(0)
   /** Ultima operazione scelta: il tasto M la riattiva dopo averla spenta. */
@@ -113,21 +126,23 @@
     errorTimer = setTimeout(() => (errorMsg = null), ERROR_MS)
   }
 
-  /** Applica la vista; se il motore la rifiuta, ripristina quella precedente. */
-  async function applyView(next: ViewSettings) {
+  // Un invio alla volta, sempre l'ultimo valore: durante un trascinamento la vista cambia a ogni
+  // movimento, e in remoto ogni invio aspetta la risposta del server.
+  const viewSender = latestSender<ViewSettings>(api.setView, (e, lastGood) => {
+    if (lastGood) view = lastGood
+    showError(tr('viewNotApplied', { error: String(e) }))
+  })
+  const acqSender = latestSender<AcquisitionSettings>(api.setAcquisition, (e, lastGood) => {
+    if (lastGood) acq = lastGood
+    showError(tr('acqNotApplied', { error: String(e) }))
+  })
+
+  /** Applica la vista subito a schermo e la invia al motore; se la rifiuta, torna all'ultima accettata. */
+  function applyView(next: ViewSettings) {
     if (!view) return
-    const previous = view
     view = next
-    pending.view++
     edits.view++
-    try {
-      await api.setView(next)
-    } catch (e) {
-      view = previous
-      showError(tr('viewNotApplied', { error: String(e) }))
-    } finally {
-      pending.view--
-    }
+    viewSender.push(next)
   }
 
   async function send(command: RunCommand) {
@@ -168,21 +183,12 @@
     applyView({ ...view, channels })
   }
 
-  /** Applica trigger e acquisizione; se il motore li rifiuta, ripristina quelli precedenti. */
-  async function applyAcq(next: AcquisitionSettings) {
+  /** Applica trigger e acquisizione; se il motore li rifiuta, torna agli ultimi accettati. */
+  function applyAcq(next: AcquisitionSettings) {
     if (!acq) return
-    const previous = acq
     acq = next
-    pending.acq++
     edits.acq++
-    try {
-      await api.setAcquisition(next)
-    } catch (e) {
-      acq = previous
-      showError(tr('acqNotApplied', { error: String(e) }))
-    } finally {
-      pending.acq--
-    }
+    acqSender.push(next)
   }
 
   /** Allinea la UI alle modifiche arrivate da MCP/CLI. Scarta la lettura se nel frattempo è
@@ -191,15 +197,15 @@
   async function syncRemote() {
     if (!acq || !view) return
     const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
-    if (pending.acq === 0) {
+    if (!acqSender.busy) {
       const before = edits.acq
       const remote = await api.getAcquisition()
-      if (pending.acq === 0 && edits.acq === before && !same(remote, acq)) acq = remote
+      if (!acqSender.busy && edits.acq === before && !same(remote, acq)) acq = remote
     }
-    if (pending.view === 0) {
+    if (!viewSender.busy) {
       const before = edits.view
       const remote = await api.getView()
-      if (pending.view === 0 && edits.view === before && !same(remote, view)) view = remote
+      if (!viewSender.busy && edits.view === before && !same(remote, view)) view = remote
     }
   }
 
@@ -262,6 +268,7 @@
 
   function applyDecoder(next: DecoderSettings) {
     decoder = next
+    saveDecoder(next)
     if (!next.enabled) {
       decoded = null
       decodeError = null
@@ -290,13 +297,16 @@
 
   /** Salva il canvas del display in PNG nella cartella delle registrazioni. */
   async function saveScreenshot() {
-    const canvas = document.querySelector<HTMLCanvasElement>('main canvas')
+    // Il display è in <main> sul desktop e nell'area .screen della variante mobile.
+    const canvas = document.querySelector<HTMLCanvasElement>('main canvas, .screen canvas')
     if (!canvas) return showError(tr('noDisplayToSave'))
     const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'))
     if (!blob) return showError(tr('imageNotCreated'))
     try {
       const path = await api.savePng(new Uint8Array(await blob.arrayBuffer()))
-      showNotice(tr('imageSaved', { path }))
+      // Sul telefono il percorso intero (/storage/emulated/0/…) è lungo e poco utile: basta da Download in poi.
+      const shown = path.includes('/Download/') ? path.slice(path.indexOf('/Download/') + 1) : path
+      showNotice(tr('imageSaved', { path: shown }))
     } catch (e) {
       showError(tr('imageNotSaved', { error: String(e) }))
     }
@@ -359,6 +369,83 @@
 
 <svelte:window onkeydown={onKey} />
 
+{#snippet screen()}
+      {#if view}
+        {#if display.mode === 'spectrum'}
+          <SpectrumView data={spectrum} logFrequency={display.logFrequency} />
+        {:else if display.mode === 'xy'}
+          <XyView data={xy} {view} />
+        {:else}
+          <Scope large={mobile} {frame} {view} {display} {cursors} oncursors={(c) => (cursors = c)} {triggerLevel} triggerSource={acq?.triggerSource === 2 ? 1 : 0} frequencies={[measures?.channels[0]?.frequency ?? null, measures?.channels[1]?.frequency ?? null]} oncolumns={onColumns} onoffset={onOffset} ontriggerlevel={onTriggerLevel} />
+        {/if}
+        {#if decoder.enabled && display.mode === 'time'}
+          <DecoderStrip
+            view={decoded}
+            error={decodeError}
+            tStart={frame?.tStart ?? 0}
+            tEnd={frame?.tEnd ?? 0}
+            channelLabel={channelLabel(decoder.params)}
+            compact={mobile}
+          />
+        {/if}
+      {/if}
+{/snippet}
+
+{#snippet panel(tab: PanelTab)}
+      {#if view && acq}
+        <ControlPanel
+          fixedTab={tab}
+          remote={status?.remote != null}
+          {view}
+          {acq}
+          {display}
+          {decoder}
+          {tools}
+          ontools={applyTools}
+          {info}
+          {recording}
+          onrecording={onRecording}
+          onchange={applyView}
+          onacq={applyAcq}
+          ondecoder={applyDecoder}
+          ondisplay={(next) => {
+            display = next
+            refreshAnalysis()
+          }}
+        />
+      {/if}
+{/snippet}
+
+{#if mobile}
+  <!-- Niente selezione del testo con la pressione lunga: è un'app, non una pagina. I campi restano modificabili. -->
+  <div class={explain ? 'exp' : ''} style="-webkit-user-select:none;user-select:none;-webkit-touch-callout:none">
+    {#if view && acq}
+      <MobileShell
+        {status}
+        {recording}
+        mode={display.mode}
+        {explain}
+        onexplain={() => (explain = !explain)}
+        onrun={onRun}
+        onsingle={() => send('single')}
+        onmode={setMode}
+        onscreenshot={saveScreenshot}
+        {view}
+        {acq}
+        onchange={applyView}
+        onacq={applyAcq}
+        {measures}
+        {history}
+        {historyVersion}
+        {notice}
+        error={errorMsg}
+        {screen}
+        {panel}
+      />
+    {/if}
+    <HelpLayer active={explain} />
+  </div>
+{:else}
 <div class="app {explain ? 'exp' : ''}" style="display:flex;flex-direction:column;height:100vh;min-height:720px;background:#0b0d10;position:relative">
   <TopBar {status} {recording} mode={display.mode} triggered={frame?.triggered ?? null} {explain} onexplain={() => (explain = !explain)} onrun={onRun} onsingle={() => send('single')} onmode={setMode} />
 
@@ -374,22 +461,7 @@
   <main style="flex:1;min-height:0;display:flex;flex-wrap:wrap;gap:14px;padding:14px 16px;overflow:auto;align-items:stretch">
     <div style="flex:1 1 640px;min-width:0;display:flex;flex-direction:column;gap:12px">
       {#if view}
-        {#if display.mode === 'spectrum'}
-          <SpectrumView data={spectrum} logFrequency={display.logFrequency} />
-        {:else if display.mode === 'xy'}
-          <XyView data={xy} {view} />
-        {:else}
-          <Scope {frame} {view} {display} {cursors} oncursors={(c) => (cursors = c)} {triggerLevel} triggerSource={acq?.triggerSource === 2 ? 1 : 0} frequencies={[measures?.channels[0]?.frequency ?? null, measures?.channels[1]?.frequency ?? null]} oncolumns={onColumns} onoffset={onOffset} ontriggerlevel={onTriggerLevel} />
-        {/if}
-        {#if decoder.enabled && display.mode === 'time'}
-          <DecoderStrip
-            view={decoded}
-            error={decodeError}
-            tStart={frame?.tStart ?? 0}
-            tEnd={frame?.tEnd ?? 0}
-            channelLabel={channelLabel(decoder.params)}
-          />
-        {/if}
+        {@render screen()}
         <MeasureGrid snapshot={measures} enabled={[view.channels[0].enabled, view.channels[1].enabled]} {history} version={historyVersion} />
       {/if}
     </div>
@@ -425,3 +497,4 @@
   <Footer {status} {fps} />
   <HelpLayer active={explain} />
 </div>
+{/if}

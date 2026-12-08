@@ -505,18 +505,30 @@ async fn list_async(target: &RemoteTarget) -> Result<Vec<RemoteRecording>, Strin
     serde_json::from_slice(&body).map_err(|e| format!("invalid list: {e}"))
 }
 
-/// Scarica `name` in `dest`, riprendendo da `dest` + ".part" se esiste. Controlla lo SHA-256
-/// se indicato: se il file ripreso non lo rispetta, riscarica una volta da zero.
-/// `progress(scaricati, totali)`. Restituisce i byte del file.
+/// Tentativi per uno scaricamento: dopo un'interruzione si riprende dal `.part`.
+pub const DOWNLOAD_ATTEMPTS: u32 = 10;
+
+/// Senza byte in arrivo per questo tempo la connessione è data per caduta e si riprende.
+const READ_STALL: Duration = Duration::from_secs(30);
+
+/// Scarica `name` in `dest`, riprendendo da `dest` + ".part" se esiste. Se la connessione cade
+/// riprende dal `.part`, fino a `DOWNLOAD_ATTEMPTS` tentativi. Controlla lo SHA-256 se indicato:
+/// se un file ripreso non lo rispetta, riscarica una volta da zero.
+/// `progress(scaricati, totali, tentativo)`, con il tentativo da 1. Restituisce i byte del file.
 pub fn download(
     target: &RemoteTarget,
     name: &str,
     dest: &Path,
     sha256: Option<&str>,
-    progress: &(dyn Fn(u64, u64) + Sync),
+    progress: &(dyn Fn(u64, u64, u32) + Sync),
 ) -> Result<u64, String> {
     check_name(name)?;
-    off_runtime(|| download_here(target, name, dest, sha256, progress))
+    off_runtime(|| download_here(target, name, dest, sha256, progress, retry_wait))
+}
+
+/// Attesa prima del tentativo `attempt` (da 2): 1, 2, 4, 8 s, poi 15 s.
+fn retry_wait(attempt: u32) -> Duration {
+    Duration::from_secs((1u64 << (attempt - 2).min(4)).min(15))
 }
 
 fn download_here(
@@ -524,16 +536,18 @@ fn download_here(
     name: &str,
     dest: &Path,
     sha256: Option<&str>,
-    progress: &(dyn Fn(u64, u64) + Sync),
+    progress: &(dyn Fn(u64, u64, u32) + Sync),
+    wait: fn(u32) -> Duration,
 ) -> Result<u64, String> {
     let part = part_path(dest);
     let runtime = new_runtime()?;
-    let have = fs::metadata(&part).map(|m| m.len()).unwrap_or(0);
-    runtime.block_on(fetch(target, name, &part, have, progress))?;
+    let started_from_part = fs::metadata(&part).map(|m| m.len() > 0).unwrap_or(false);
+    let resumed = fetch_retrying(&runtime, target, name, &part, progress, wait)?;
     let mut checked = verify(&part, sha256);
-    if checked.is_err() && have > 0 {
-        // Il .part ripreso non torna: si riparte da zero, una sola volta.
-        runtime.block_on(fetch(target, name, &part, 0, progress))?;
+    if checked.is_err() && (started_from_part || resumed) {
+        // Il file ripreso non torna: si riparte da zero, una sola volta.
+        let _ = fs::remove_file(&part);
+        fetch_retrying(&runtime, target, name, &part, progress, wait)?;
         checked = verify(&part, sha256);
     }
     if let Err(e) = checked {
@@ -561,6 +575,47 @@ fn verify(part: &Path, sha256: Option<&str>) -> Result<(), String> {
     }
 }
 
+/// Esito di un tentativo fallito: `Retry` per una connessione caduta o un server momentaneamente
+/// irraggiungibile, `Stop` per gli errori che un nuovo tentativo non cambia (token, file assente).
+#[derive(Debug)]
+enum FetchError {
+    Retry(String),
+    Stop(String),
+}
+
+/// Scarica in `part` riprendendo da quanto già scritto, fino a `DOWNLOAD_ATTEMPTS` tentativi con
+/// l'attesa `wait(tentativo)` tra uno e l'altro. Vero se almeno un tentativo è ripartito da un
+/// `.part` scritto in questa chiamata.
+fn fetch_retrying(
+    runtime: &tokio::runtime::Runtime,
+    target: &RemoteTarget,
+    name: &str,
+    part: &Path,
+    progress: &(dyn Fn(u64, u64, u32) + Sync),
+    wait: fn(u32) -> Duration,
+) -> Result<bool, String> {
+    let mut resumed = false;
+    for attempt in 1..=DOWNLOAD_ATTEMPTS {
+        if attempt > 1 {
+            std::thread::sleep(wait(attempt));
+        }
+        let have = fs::metadata(part).map(|m| m.len()).unwrap_or(0);
+        resumed |= attempt > 1 && have > 0;
+        let step = |done, total| progress(done, total, attempt);
+        match runtime.block_on(fetch(target, name, part, have, &step)) {
+            Ok(()) => return Ok(resumed),
+            Err(FetchError::Retry(e)) if attempt < DOWNLOAD_ATTEMPTS => {
+                eprintln!("h6022: download {name}, attempt {attempt}/{DOWNLOAD_ATTEMPTS}: {e}");
+            }
+            Err(FetchError::Retry(e)) => {
+                return Err(format!("{e} (after {DOWNLOAD_ATTEMPTS} attempts)"));
+            }
+            Err(FetchError::Stop(e)) => return Err(e),
+        }
+    }
+    unreachable!("the last attempt returns")
+}
+
 /// Scrive in `part` dal byte `have`, o da zero se il server non riprende. Con `have` pari alla
 /// lunghezza del file sul server (416) non scrive nulla: il `.part` è già completo.
 async fn fetch(
@@ -569,23 +624,31 @@ async fn fetch(
     part: &Path,
     have: u64,
     progress: &dyn Fn(u64, u64),
-) -> Result<(), String> {
-    let mut res = get(target, name, have).await?;
+) -> Result<(), FetchError> {
+    let mut res = get(target, name, have).await.map_err(FetchError::Retry)?;
     if res.status().as_u16() == 416 {
         if have > 0 && content_range_total(&res) == Some(have) {
             return Ok(());
         }
         // Il .part è oltre la fine del file sul server: si riparte da zero al prossimo tentativo.
         let _ = fs::remove_file(part);
-        return Err("invalid resume: retry the download".to_string());
+        return Err(FetchError::Retry("invalid resume: retry the download".to_string()));
     }
     let mut resumed = have > 0 && res.status().as_u16() == 206;
     if resumed && content_range_start(&res) != Some(have) {
         // Il server riparte da un altro byte: si riscarica tutto da zero.
-        res = get(target, name, 0).await?;
+        res = get(target, name, 0).await.map_err(FetchError::Retry)?;
         resumed = false;
     }
-    let res = check(res).await?;
+    // Un 5xx è del server, forse momentaneo: si riprova. Gli altri codici non cambiano riprovando.
+    let server_side = res.status().is_server_error();
+    let res = check(res).await.map_err(|e| {
+        if server_side {
+            FetchError::Retry(e)
+        } else {
+            FetchError::Stop(e)
+        }
+    })?;
     let base = if resumed { have } else { 0 };
     let total = base + res.content_length().unwrap_or(0);
     let opened = if resumed {
@@ -593,19 +656,24 @@ async fn fetch(
     } else {
         File::create(part)
     };
-    let mut file = opened.map_err(|e| format!("file {}: {e}", part.display()))?;
+    let mut file = opened.map_err(|e| FetchError::Stop(format!("file {}: {e}", part.display())))?;
+    let write_error = |e: std::io::Error| FetchError::Stop(format!("write {}: {e}", part.display()));
     let mut done = base;
     progress(done, total);
     let mut stream = res.bytes_stream();
     while let Some(chunk) = stream.next().await {
-        let chunk = chunk.map_err(|e| format!("download interrupted: {e}"))?;
-        file.write_all(&chunk)
-            .map_err(|e| format!("write {}: {e}", part.display()))?;
+        let chunk = chunk.map_err(|e| FetchError::Retry(format!("download interrupted: {e}")))?;
+        file.write_all(&chunk).map_err(write_error)?;
         done += chunk.len() as u64;
         progress(done, total);
     }
-    file.flush()
-        .map_err(|e| format!("write {}: {e}", part.display()))?;
+    file.flush().map_err(write_error)?;
+    // Meno byte di quelli annunciati: la connessione si è chiusa prima della fine.
+    if done < total {
+        return Err(FetchError::Retry(format!(
+            "download interrupted: {done} of {total} bytes"
+        )));
+    }
     Ok(())
 }
 
@@ -675,6 +743,7 @@ fn new_runtime() -> Result<tokio::runtime::Runtime, String> {
 
 fn client() -> Result<reqwest::Client, String> {
     reqwest::Client::builder()
+        .read_timeout(READ_STALL)
         .build()
         .map_err(|e| format!("client HTTP: {e}"))
 }
@@ -739,7 +808,8 @@ fn file_sha256(path: &Path) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use std::net::SocketAddr;
-    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
     use h6022_core::sim::SimulatedSource;
     use h6022_server::{ServerConfig, spawn};
@@ -906,7 +976,7 @@ mod tests {
         assert!(listed.iter().any(|r| r.name == name && r.bytes == 1000));
 
         assert_eq!(
-            download(&target, &name, &fresh, Some(&sha), &|_, _| {}).unwrap(),
+            download(&target, &name, &fresh, Some(&sha), &|_, _, _| {}).unwrap(),
             1000
         );
         assert_eq!(fs::read(&fresh).unwrap(), source);
@@ -914,7 +984,7 @@ mod tests {
         // Scaricamento interrotto a 300 byte: il resto arriva con `Range`.
         fs::write(part_path(&resumed), &source[..300]).unwrap();
         let last = AtomicU64::new(0);
-        let bytes = download(&target, &name, &resumed, Some(&sha), &|done, total| {
+        let bytes = download(&target, &name, &resumed, Some(&sha), &|done, total, _| {
             assert_eq!(total, 1000);
             last.store(done, Ordering::Relaxed);
         })
@@ -924,7 +994,7 @@ mod tests {
         assert_eq!(fs::read(&resumed).unwrap(), source);
         assert!(!part_path(&resumed).exists());
 
-        let err = download(&target, &name, &bad, Some("00"), &|_, _| {}).unwrap_err();
+        let err = download(&target, &name, &bad, Some("00"), &|_, _, _| {}).unwrap_err();
         assert!(err.contains("SHA-256"), "{err}");
         assert!(!part_path(&bad).exists());
         assert!(!bad.exists());
@@ -958,7 +1028,7 @@ mod tests {
         // Il .part ha 300 byte sbagliati: lo SHA non torna e si riscarica da zero.
         fs::write(part_path(&wrong), vec![0xAA; 300]).unwrap();
         assert_eq!(
-            download(&target, &name, &wrong, Some(&sha), &|_, _| {}).unwrap(),
+            download(&target, &name, &wrong, Some(&sha), &|_, _, _| {}).unwrap(),
             1000
         );
         assert_eq!(fs::read(&wrong).unwrap(), source);
@@ -967,7 +1037,7 @@ mod tests {
         // Il .part è lungo quanto il file: il 416 lo accetta, lo SHA lo conferma e lo rinomina.
         fs::write(part_path(&full), &source).unwrap();
         assert_eq!(
-            download(&target, &name, &full, Some(&sha), &|_, _| {}).unwrap(),
+            download(&target, &name, &full, Some(&sha), &|_, _, _| {}).unwrap(),
             1000
         );
         assert_eq!(fs::read(&full).unwrap(), source);
@@ -979,6 +1049,106 @@ mod tests {
         server.shutdown();
     }
 
+    /// Server HTTP minimo per `/recordings/...`: annuncia sempre tutto il resto del file (con
+    /// `Range` se c'è) ma per le prime `drops` richieste chiude la connessione dopo `chunk` byte.
+    /// Restituisce la porta e il contatore delle richieste servite.
+    fn flaky_server(data: Vec<u8>, drops: usize, chunk: usize) -> (u16, Arc<AtomicUsize>) {
+        use std::io::{BufRead, BufReader};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let served = Arc::new(AtomicUsize::new(0));
+        let count = served.clone();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { break };
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                let mut start = 0usize;
+                loop {
+                    let mut line = String::new();
+                    if reader.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" {
+                        break;
+                    }
+                    if let Some(v) = line.to_ascii_lowercase().strip_prefix("range: bytes=") {
+                        start = v.trim().trim_end_matches('-').parse().unwrap();
+                    }
+                }
+                let n = count.fetch_add(1, Ordering::SeqCst);
+                let rest = &data[start..];
+                let head = if start > 0 {
+                    format!(
+                        "HTTP/1.1 206 Partial Content\r\nContent-Length: {}\r\nContent-Range: bytes {start}-{}/{}\r\nConnection: close\r\n\r\n",
+                        rest.len(),
+                        data.len() - 1,
+                        data.len()
+                    )
+                } else {
+                    format!(
+                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        rest.len()
+                    )
+                };
+                let _ = stream.write_all(head.as_bytes());
+                let send = if n < drops { &rest[..chunk.min(rest.len())] } else { rest };
+                let _ = stream.write_all(send);
+            }
+        });
+        (port, served)
+    }
+
+    fn local(port: u16) -> RemoteTarget {
+        RemoteTarget {
+            host: "127.0.0.1".into(),
+            port,
+            token: None,
+        }
+    }
+
+    #[test]
+    fn connessione_caduta_riprende_dal_part() {
+        let source: Vec<u8> = (0..1000u32).map(|i| (i % 251) as u8).collect();
+        let sha = sha_of(&source);
+        let (port, served) = flaky_server(source.clone(), 3, 100);
+        let dest = std::env::temp_dir().join(format!("h6022-test-{}-caduta.bin", std::process::id()));
+        let last_attempt = AtomicUsize::new(0);
+        let bytes = download_here(
+            &local(port),
+            "file.bin",
+            &dest,
+            Some(&sha),
+            &|_, _, attempt| last_attempt.store(attempt as usize, Ordering::Relaxed),
+            |_| Duration::ZERO,
+        )
+        .unwrap();
+        assert_eq!(bytes, 1000);
+        assert_eq!(fs::read(&dest).unwrap(), source);
+        // Tre connessioni cadute dopo 100 byte, poi il resto dal byte 300 al quarto tentativo.
+        assert_eq!(served.load(Ordering::SeqCst), 4);
+        assert_eq!(last_attempt.load(Ordering::Relaxed), 4);
+        assert!(!part_path(&dest).exists());
+        let _ = fs::remove_file(&dest);
+    }
+
+    #[test]
+    fn dopo_dieci_tentativi_si_arrende_e_tiene_il_part() {
+        let source: Vec<u8> = (0..1000u32).map(|i| (i % 251) as u8).collect();
+        let (port, served) = flaky_server(source.clone(), usize::MAX, 50);
+        let dest = std::env::temp_dir().join(format!("h6022-test-{}-resa.bin", std::process::id()));
+        let err = download_here(&local(port), "file.bin", &dest, None, &|_, _, _| {}, |_| Duration::ZERO)
+            .unwrap_err();
+        assert!(err.contains("after 10 attempts"), "{err}");
+        assert_eq!(served.load(Ordering::SeqCst), DOWNLOAD_ATTEMPTS as usize);
+        // Il .part resta: un nuovo scaricamento riparte dai 500 byte già arrivati.
+        assert_eq!(fs::read(part_path(&dest)).unwrap(), source[..500]);
+        assert!(!dest.exists());
+        let _ = fs::remove_file(part_path(&dest));
+    }
+
+    #[test]
+    fn le_attese_tra_i_tentativi_crescono_fino_a_15_secondi() {
+        let waits: Vec<u64> = (2..=DOWNLOAD_ATTEMPTS).map(|a| retry_wait(a).as_secs()).collect();
+        assert_eq!(waits, [1, 2, 4, 8, 15, 15, 15, 15, 15]);
+    }
+
     #[test]
     fn nome_con_separatori_non_arriva_al_server() {
         let target = RemoteTarget {
@@ -987,7 +1157,7 @@ mod tests {
             token: None,
         };
         assert!(delete_recording(&target, "../x").is_err());
-        assert!(download(&target, "a/b", Path::new("/tmp/x"), None, &|_, _| {}).is_err());
+        assert!(download(&target, "a/b", Path::new("/tmp/x"), None, &|_, _, _| {}).is_err());
     }
 
     #[test]

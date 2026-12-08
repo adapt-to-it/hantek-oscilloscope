@@ -110,17 +110,22 @@ describe('loadTarget e saveTarget', () => {
 
 describe('downloadLabel', () => {
   it('mostra la percentuale completata', () => {
-    const download = { name: 'a.csv', done: 45, total: 100, error: null }
+    const download = { name: 'a.csv', done: 45, total: 100, attempt: 1, error: null }
     expect(downloadLabel(download)).toBe(tr('downloadPct', { pct: 45 }))
   })
 
   it('mostra il testo dell errore quando c è', () => {
-    const download = { name: 'a.csv', done: 10, total: 100, error: 'Collegamento perso' }
+    const download = { name: 'a.csv', done: 10, total: 100, attempt: 1, error: 'Collegamento perso' }
     expect(downloadLabel(download)).toBe('Collegamento perso')
   })
 
+  it('dal secondo tentativo mostra anche il tentativo in corso', () => {
+    const download = { name: 'a.csv', done: 30, total: 100, attempt: 3, error: null }
+    expect(downloadLabel(download)).toBe(tr('downloadRetry', { pct: 30, attempt: 3, max: 10 }))
+  })
+
   it('non divide per zero quando il totale è zero', () => {
-    const download = { name: 'a.csv', done: 0, total: 0, error: null }
+    const download = { name: 'a.csv', done: 0, total: 0, attempt: 1, error: null }
     expect(downloadLabel(download)).toBe(tr('downloadPct', { pct: 0 }))
   })
 })

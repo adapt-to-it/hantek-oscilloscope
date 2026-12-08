@@ -1,5 +1,6 @@
 # Release: parte solo con un tag v*, creato da scripts/release.sh. Verifica la versione,
 # esegue i test su macOS, Windows e Linux, poi costruisce gli installer e li pubblica.
+# CLI e APK si compilano in parallelo e si allegano alla release dopo gli installer.
 name: Release
 
 on:
@@ -18,9 +19,11 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      # Un suffisso dopo il trattino (v0.2.10-test-android) segna una prerelease della stessa versione.
       - name: Il tag corrisponde a tauri.conf.json
         run: |
           tag="${GITHUB_REF_NAME#v}"
+          tag="${tag%%-*}"
           conf=$(jq -r .version crates/h6022-app/tauri.conf.json)
           if [ "$tag" != "$conf" ]; then
             echo "::error::Il tag v$tag non corrisponde alla versione $conf di tauri.conf.json. Usa scripts/release.sh."
@@ -43,28 +46,23 @@ jobs:
             os: macos-latest
             rust-targets: aarch64-apple-darwin,x86_64-apple-darwin
             tauri-args: --target universal-apple-darwin
-            cli-target: universal-apple-darwin
           - name: windows-x64
             os: windows-latest
             rust-targets: x86_64-pc-windows-msvc
             tauri-args: ""
-            cli-target: x86_64-pc-windows-msvc
           - name: linux-x64
             os: ubuntu-22.04
             rust-targets: x86_64-unknown-linux-gnu
             tauri-args: ""
-            cli-target: x86_64-unknown-linux-gnu
           # WiX non produce MSI per ARM64: su Windows ARM esce solo l'installer NSIS.
           - name: windows-arm64
             os: windows-11-arm
             rust-targets: aarch64-pc-windows-msvc
             tauri-args: --bundles nsis
-            cli-target: aarch64-pc-windows-msvc
           - name: linux-arm64
             os: ubuntu-22.04-arm
             rust-targets: aarch64-unknown-linux-gnu
             tauri-args: ""
-            cli-target: aarch64-unknown-linux-gnu
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -88,6 +86,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: release-${{ matrix.name }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Dipendenze dell'interfaccia
         working-directory: ui
@@ -151,6 +150,43 @@ jobs:
           cp "$dmg" "$asset"
           gh release upload "$GITHUB_REF_NAME" "$asset" --clobber
 
+  # La CLI non dipende dall'app: si compila in parallelo ai test e agli installer.
+  # Si allega solo dopo il job build, quindi solo se i test sono passati.
+  cli:
+    name: cli (${{ matrix.target }})
+    needs: check-version
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            target: universal-apple-darwin
+            rust-targets: aarch64-apple-darwin,x86_64-apple-darwin
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            rust-targets: x86_64-pc-windows-msvc
+          - os: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+            rust-targets: x86_64-unknown-linux-gnu
+          - os: windows-11-arm
+            target: aarch64-pc-windows-msvc
+            rust-targets: aarch64-pc-windows-msvc
+          - os: ubuntu-22.04-arm
+            target: aarch64-unknown-linux-gnu
+            rust-targets: aarch64-unknown-linux-gnu
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.rust-targets }}
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: cli-${{ matrix.target }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
       - name: CLI (macOS universale)
         if: runner.os == 'macOS'
         run: |
@@ -165,21 +201,61 @@ jobs:
         if: runner.os != 'macOS'
         shell: bash
         run: |
-          cargo build --release -p h6022-cli --target ${{ matrix.cli-target }}
+          cargo build --release -p h6022-cli --target ${{ matrix.target }}
           mkdir -p dist-cli
-          cp target/${{ matrix.cli-target }}/release/h6022${{ runner.os == 'Windows' && '.exe' || '' }} dist-cli/
+          cp target/${{ matrix.target }}/release/h6022${{ runner.os == 'Windows' && '.exe' || '' }} dist-cli/
 
-      - name: Pubblica la CLI
+      - name: Archivio della CLI
         shell: bash
+        run: |
+          archive="h6022-cli-${GITHUB_REF_NAME}-${{ matrix.target }}"
+          cp LICENSE-MIT LICENSE-APACHE README.md dist-cli/
+          mkdir -p dist
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            7z a "dist/$archive.zip" ./dist-cli/*
+          else
+            tar -czf "dist/$archive.tar.gz" -C dist-cli .
+          fi
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cli-${{ matrix.target }}
+          path: dist/*
+
+  # Gli archivi della CLI si allegano quando la release esiste, cioè dopo il job build.
+  publish-cli:
+    name: Allega la CLI
+    needs: [build, cli]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: cli-*
+          merge-multiple: true
+          path: dist
+      - name: Carica nella release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          archive="h6022-cli-${GITHUB_REF_NAME}-${{ matrix.cli-target }}"
-          cp LICENSE-MIT LICENSE-APACHE README.md dist-cli/
-          if [ "$RUNNER_OS" = "Windows" ]; then
-            7z a "$archive.zip" ./dist-cli/*
-            gh release upload "$GITHUB_REF_NAME" "$archive.zip" --clobber
-          else
-            tar -czf "$archive.tar.gz" -C dist-cli .
-            gh release upload "$GITHUB_REF_NAME" "$archive.tar.gz" --clobber
-          fi
+          GH_REPO: ${{ github.repository }}
+        run: gh release upload "$GITHUB_REF_NAME" dist/* --clobber
+
+  # Anche l'APK si costruisce in parallelo ai test e agli installer e si allega dopo il job build.
+  android:
+    needs: check-version
+    uses: ./.github/workflows/android.yml
+    secrets: inherit
+
+  publish-android:
+    name: Allega l'APK
+    needs: [build, android]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: android-apk
+          path: dist
+      - name: Carica nella release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: gh release upload "$GITHUB_REF_NAME" dist/* --clobber

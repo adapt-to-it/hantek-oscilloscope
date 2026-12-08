@@ -1,0 +1,590 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>H6022 Remote — variante mobile</title>
+<style>
+:root{color-scheme:dark;--bg:#0b0d10;--card:#12151a;--line:#232932;--btn:#181c22;--btn-b:#2a313b;--txt:#e8ebef;--mut:#a4adb9;--dim:#6f7987;--c1:#f5c842;--c2:#43c6f3;--trg:#ff9f43;--ok:#3fd68a;--err:#ff9a8a;--acc:#8ab4ff}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;background:#050607;color:var(--txt);font:14px/1.4 Inter,system-ui,-apple-system,sans-serif}
+button{font:inherit;color:inherit;cursor:pointer}
+.mono{font-family:'JetBrains Mono',ui-monospace,monospace;font-variant-numeric:tabular-nums}
+
+/* ---------- pagina dimostrativa ---------- */
+.stage{min-height:100vh;display:flex;flex-direction:column;align-items:center;gap:18px;padding:22px 16px 40px}
+.stage h1{margin:0;font-size:17px;font-weight:700;letter-spacing:.01em}
+.stage p.sub{margin:-10px 0 0;color:var(--mut);font-size:13px;text-align:center;max-width:640px}
+.pick{display:inline-flex;padding:3px;gap:2px;border-radius:10px;background:#0d1013;border:1px solid var(--line)}
+.pick button{height:32px;padding:0 14px;border-radius:7px;border:0;background:transparent;color:var(--mut);font-size:13px;font-weight:600}
+.pick button.on{background:#2c3443;color:#fff}
+.device{position:relative;background:var(--bg);border:10px solid #1c2027;border-radius:42px;box-shadow:0 30px 80px #000c,0 0 0 1px #2a313b;overflow:hidden;transition:width .25s,height .25s}
+.device.portrait{width:390px;height:844px}
+.device.landscape{width:844px;height:390px}
+.device.tablet{width:1024px;height:700px;border-radius:28px}
+.notes{max-width:844px;color:var(--mut);font-size:13px;line-height:1.55}
+.notes b{color:var(--txt)}
+
+/* ---------- app ---------- */
+.app{position:absolute;inset:0;display:flex;flex-direction:column}
+.status{height:30px;flex:none;display:flex;align-items:center;justify-content:space-between;padding:0 26px 0 30px;font-size:12px;font-weight:600;color:#cfd5dd}
+.landscape .status,.tablet .status{display:none}
+
+.top{height:54px;flex:none;display:flex;align-items:center;gap:8px;padding:0 12px;border-bottom:1px solid var(--line)}
+.conn{flex:1;min-width:0;display:flex;align-items:center;gap:8px;height:38px;padding:0 12px;border-radius:999px;background:#0f1215;border:1px solid var(--line);font-size:13px;font-weight:600;text-align:left}
+.conn .dot{width:8px;height:8px;border-radius:50%;background:var(--ok);box-shadow:0 0 8px var(--ok);flex:none}
+.conn .host{min-width:0;font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.conn .lat{margin-left:auto;color:var(--dim);font-size:11px;white-space:nowrap;flex:none}
+.portrait .conn .lat{display:none}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:42px;min-width:42px;padding:0 14px;border-radius:10px;border:1px solid var(--btn-b);background:var(--btn);font-size:14px;font-weight:700;white-space:nowrap}
+.btn:active{transform:scale(.97)}
+.btn.run{background:var(--ok);border-color:var(--ok);color:#06210f}
+.btn.stop{background:#2a1613;border-color:#6a3029;color:var(--err)}
+.btn.icon{padding:0;width:42px}
+.btn.on{background:#2c3443;border-color:#4a5568;color:#fff}
+
+.body{flex:1;min-height:0;display:flex;flex-direction:column}
+.landscape .body,.tablet .body{flex-direction:row}
+.main{flex:1;min-height:0;min-width:0;display:flex;flex-direction:column}
+.side{display:none}
+.landscape .side,.tablet .side{display:flex;flex-direction:column;gap:10px;width:250px;flex:none;border-left:1px solid var(--line);padding:10px;overflow:auto}
+.tablet .side{width:320px}
+.landscape #adjMain,.landscape #measMain,.tablet #adjMain,.tablet #measMain{display:none}
+.landscape .main .spacer,.tablet .main .spacer{display:none}
+.landscape .scopewrap,.tablet .scopewrap{margin:8px}
+#run2{display:none}
+.side .mcard .v{font-size:15px}
+.side .stepper{grid-template-columns:48px 1fr 48px}
+.side .stepper .val .v{font-size:15px}
+
+/* scope */
+.scopewrap{position:relative;flex:1;min-height:0;margin:8px 8px 0;border-radius:12px;background:#06080a;border:1px solid var(--line);overflow:hidden;touch-action:none}
+.portrait .scopewrap{flex:none;height:300px}
+canvas{display:block;width:100%;height:100%;user-select:none;-webkit-user-select:none}
+.readout{position:absolute;left:0;right:0;top:0;display:flex;gap:4px;padding:6px;pointer-events:none;flex-wrap:wrap}
+.tag{padding:2px 7px;border-radius:6px;background:#0b0d10d0;border:1px solid #232932;font-size:11px;font-weight:600}
+.tag.c1{color:var(--c1)}.tag.c2{color:var(--c2)}.tag.t{color:var(--trg)}.tag.h{color:#cfd5dd}
+.tag.state{margin-left:auto}
+.tag.state.run{color:var(--ok)}.tag.state.stop{color:var(--err)}
+.hint{position:absolute;bottom:8px;left:50%;transform:translateX(-50%);padding:4px 10px;border-radius:999px;background:#0b0d10e0;border:1px solid #2a313b;font-size:11px;color:var(--mut);pointer-events:none;transition:opacity .4s;white-space:nowrap}
+.handle{position:absolute;width:34px;height:34px;margin-top:-17px;border-radius:9px;display:flex;align-items:center;justify-content:center;font:700 13px 'JetBrains Mono',monospace;color:#0b0d10;touch-action:none;cursor:ns-resize;box-shadow:0 2px 8px #000a}
+.handle::after{content:'';position:absolute;inset:-8px}
+.handle.c1{left:4px;background:var(--c1)}
+.handle.c2{left:42px;background:var(--c2)}
+.handle.t{right:4px;background:var(--trg)}
+.handle.off{display:none}
+.zoombadge{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);padding:10px 16px;border-radius:12px;background:#0b0d10e8;border:1px solid #4a5568;font:700 20px 'JetBrains Mono',monospace;opacity:0;transition:opacity .2s;pointer-events:none}
+.zoombadge.show{opacity:1}
+
+/* regolazione rapida */
+.adjust{flex:none;padding:10px 8px 0;display:flex;flex-direction:column;gap:8px}
+.seg4{display:grid;grid-template-columns:repeat(4,1fr);padding:3px;gap:3px;border-radius:11px;background:#0d1013;border:1px solid var(--line)}
+.seg4 button{height:38px;border-radius:8px;border:0;background:transparent;color:var(--mut);font-size:13px;font-weight:700}
+.seg4 button.on{background:#2c3443;color:#fff}
+.seg4 button[data-k=c1].on{box-shadow:inset 0 -3px 0 var(--c1)}
+.seg4 button[data-k=c2].on{box-shadow:inset 0 -3px 0 var(--c2)}
+.seg4 button[data-k=trig].on{box-shadow:inset 0 -3px 0 var(--trg)}
+.seg4 button[data-k=time].on{box-shadow:inset 0 -3px 0 #cfd5dd}
+.stepper{display:grid;grid-template-columns:56px 1fr 56px;gap:8px;align-items:center}
+.stepper .sbtn{height:52px;border-radius:12px;border:1px solid var(--btn-b);background:var(--btn);font-size:24px;font-weight:600}
+.stepper .sbtn:active{background:#2c3443}
+.stepper .val{height:52px;border-radius:12px;background:#0f1215;border:1px solid var(--line);display:flex;flex-direction:column;align-items:center;justify-content:center}
+.stepper .val .k{font-size:11px;color:var(--dim);font-weight:600;text-transform:uppercase;letter-spacing:.06em}
+.stepper .val .v{font:700 18px 'JetBrains Mono',monospace}
+
+/* misure */
+.measures{flex:none;padding:10px 8px 0}
+.mhead{display:flex;align-items:center;justify-content:space-between;margin:0 2px 6px;font-size:12px;font-weight:700;color:var(--mut);text-transform:uppercase;letter-spacing:.06em}
+.lnk{background:transparent;border:0;padding:4px 0;color:#9db8ff;font-size:13px;font-weight:600;text-transform:none;letter-spacing:0}
+.mgrid{display:grid;grid-template-columns:repeat(2,1fr);gap:6px}
+.landscape .mgrid{grid-template-columns:1fr 1fr}
+.mcard{padding:8px 10px;border-radius:10px;background:var(--card);border:1px solid var(--line)}
+.mcard .l{font-size:11px;color:var(--dim);font-weight:600;display:flex;align-items:center;gap:6px}
+.mcard .l i{width:7px;height:7px;border-radius:2px;display:inline-block}
+.mcard .v{font:700 17px 'JetBrains Mono',monospace;margin-top:1px}
+
+/* barra in basso */
+.nav{flex:none;display:grid;grid-template-columns:repeat(4,1fr);border-top:1px solid var(--line);background:#0d1013;padding-bottom:18px}
+.landscape .nav,.tablet .nav{display:none}
+.nav button{height:58px;border:0;background:transparent;color:var(--dim);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;font-size:11px;font-weight:600}
+.nav button svg{width:22px;height:22px}
+.nav button.on{color:#fff}
+.nav button.on svg{color:var(--acc)}
+.sidenav{display:grid;grid-template-columns:repeat(4,1fr);gap:3px;padding:3px;border-radius:11px;background:#0d1013;border:1px solid var(--line)}
+.sidenav button{height:40px;border:0;border-radius:8px;background:transparent;color:var(--dim);display:flex;align-items:center;justify-content:center}
+.sidenav button svg{width:20px;height:20px}
+.sidenav button.on{background:#2c3443;color:var(--acc)}
+.spacer{flex:1}
+
+/* foglio dal basso */
+.scrim{position:absolute;inset:0;background:#0008;opacity:0;pointer-events:none;transition:opacity .2s;z-index:5}
+.scrim.show{opacity:1;pointer-events:auto}
+.sheet{position:absolute;left:0;right:0;bottom:0;max-height:62%;display:flex;flex-direction:column;background:#101318;border-top:1px solid #2a313b;border-radius:20px 20px 0 0;transform:translateY(105%);transition:transform .25s cubic-bezier(.2,.8,.2,1);z-index:6;box-shadow:0 -12px 40px #000a}
+.sheet.show{transform:none}
+.landscape .sheet,.tablet .sheet{left:auto;top:0;width:360px;max-height:none;border-radius:18px 0 0 18px;border-left:1px solid #2a313b;border-top:0;transform:translateX(105%)}
+.landscape .sheet.show,.tablet .sheet.show{transform:none}
+.grab{width:40px;height:5px;border-radius:3px;background:#3a4350;margin:8px auto 2px;flex:none}
+.landscape .grab,.tablet .grab{display:none}
+.shead{display:flex;align-items:center;justify-content:space-between;padding:6px 16px 10px;flex:none}
+.shead h2{margin:0;font-size:17px}
+.sbody{overflow:auto;padding:0 12px 28px;display:flex;flex-direction:column;gap:8px}
+.acc{border-radius:12px;background:var(--card);border:1px solid var(--line)}
+.acc>button{width:100%;display:flex;align-items:center;gap:10px;min-height:52px;padding:0 14px;background:transparent;border:0;font-size:15px;font-weight:700;text-align:left}
+.acc>button .chev{margin-left:auto;color:var(--dim);transition:transform .15s}
+.acc.open>button .chev{transform:rotate(90deg)}
+.acc .in{display:none;padding:0 14px 12px;flex-direction:column;gap:6px}
+.acc.open .in{display:flex}
+.row{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:52px}
+.row .lb{font-size:14px;color:#c3cad4}
+.chips{display:flex;gap:6px;flex-wrap:wrap}
+.opt{height:40px;min-width:48px;padding:0 12px;border-radius:10px;border:1px solid var(--btn-b);background:#0d1013;color:var(--mut);font-size:13px;font-weight:700}
+.opt.on{background:#2c3443;border-color:#4a5568;color:#fff}
+.tgl{width:52px;height:30px;border-radius:999px;background:#2a313b;border:0;position:relative;flex:none;padding:0}
+.tgl::after{content:'';position:absolute;top:4px;left:4px;width:22px;height:22px;border-radius:50%;background:#cfd5dd;transition:left .12s}
+.tgl.on{background:var(--ok)}.tgl.on::after{left:26px;background:#06210f}
+.tgl.on.c1{background:var(--c1)}.tgl.on.c1::after{background:#1a1403}
+.tgl.on.c2{background:var(--c2)}.tgl.on.c2::after{background:#021820}
+.mini{display:flex;align-items:center;gap:6px}
+.mini button{width:44px;height:40px;border-radius:10px;border:1px solid var(--btn-b);background:var(--btn);font-size:20px}
+.mini span{min-width:84px;text-align:center;font:700 14px 'JetBrains Mono',monospace}
+.tile{display:flex;align-items:center;gap:12px;min-height:60px;padding:0 14px;border-radius:12px;background:var(--card);border:1px solid var(--line);font-size:15px;font-weight:600;text-align:left;width:100%}
+.tile small{display:block;color:var(--dim);font-size:12px;font-weight:500}
+.tile .ic{width:36px;height:36px;border-radius:9px;background:#1b2029;display:flex;align-items:center;justify-content:center;flex:none;color:var(--acc)}
+.tile .tgl{margin-left:auto}
+.dec{position:relative;height:30px;border-radius:8px;background:#0d1013;border:1px solid var(--line);overflow:hidden}
+.blk{position:absolute;top:2px;height:24px;border-radius:5px;display:flex;align-items:center;justify-content:center;font:600 11px 'JetBrains Mono',monospace;color:#0b0d10}
+.mtable{width:100%;border-collapse:collapse;font-size:13px}
+.mtable td{padding:9px 4px;border-bottom:1px solid #1c2129}
+.mtable td.n{text-align:right;font-family:'JetBrains Mono',monospace;font-weight:600}
+.mtable th{font-size:11px;color:var(--dim);text-align:right;padding:4px;font-weight:600}
+.mtable th:first-child{text-align:left}
+.menu{position:absolute;top:58px;right:10px;width:230px;padding:6px;border-radius:14px;background:#141820;border:1px solid #2a313b;box-shadow:0 16px 40px #000c;z-index:8;display:none}
+.menu.show{display:block}
+.menu button{width:100%;display:flex;align-items:center;justify-content:space-between;height:46px;padding:0 12px;border:0;border-radius:9px;background:transparent;font-size:14px;font-weight:600;text-align:left}
+.menu button:active{background:#222833}
+.menu hr{border:0;border-top:1px solid #232932;margin:4px 0}
+.menu .danger{color:var(--err)}
+
+/* connessione */
+.connect{position:absolute;inset:0;z-index:10;background:var(--bg);display:flex;flex-direction:column;padding:56px 20px 30px;gap:14px;overflow:auto;transition:opacity .25s}
+.connect.hide{opacity:0;pointer-events:none}
+.landscape .connect,.tablet .connect{padding:24px 40px;flex-direction:row;gap:28px;align-items:flex-start}
+.connect .brand{display:flex;flex-direction:column;gap:6px}
+.landscape .connect .brand,.tablet .connect .brand{width:260px;flex:none;padding-top:10px}
+.connect .logo{width:52px;height:52px;border-radius:14px;background:linear-gradient(135deg,#1c2a1f,#132029);border:1px solid #2a313b;display:flex;align-items:center;justify-content:center}
+.connect h2{margin:6px 0 0;font-size:22px}
+.connect p{margin:0;color:var(--mut);font-size:13px}
+.form{display:flex;flex-direction:column;gap:12px;flex:1}
+.field label{display:block;font-size:12px;color:var(--mut);font-weight:600;margin:0 0 5px 2px}
+.field input{width:100%;height:50px;padding:0 14px;border-radius:12px;border:1px solid var(--btn-b);background:#0f1215;color:var(--txt);font:600 15px 'JetBrains Mono',monospace}
+.field input:focus{outline:2px solid var(--acc);outline-offset:1px}
+.two{display:grid;grid-template-columns:1fr 110px;gap:10px}
+.cbtn{height:52px;border-radius:12px;border:0;background:var(--ok);color:#06210f;font-size:16px;font-weight:800}
+.recent{display:flex;flex-direction:column;gap:6px}
+.recent .rt{font-size:12px;color:var(--mut);font-weight:700;text-transform:uppercase;letter-spacing:.06em;margin:4px 2px 0}
+.rec{display:flex;align-items:center;gap:10px;min-height:56px;padding:0 14px;border-radius:12px;background:var(--card);border:1px solid var(--line);text-align:left;width:100%}
+.rec .d{width:8px;height:8px;border-radius:50%;flex:none}
+.rec b{display:block;font-size:14px}
+.rec small{color:var(--dim);font:500 12px 'JetBrains Mono',monospace}
+.rec .go{margin-left:auto;color:var(--dim)}
+.toast{position:absolute;left:50%;bottom:96px;transform:translateX(-50%) translateY(20px);padding:10px 16px;border-radius:12px;background:#1b2029;border:1px solid #3a4350;font-size:13px;font-weight:600;opacity:0;transition:.25s;z-index:20;pointer-events:none;white-space:nowrap}
+.toast.show{opacity:1;transform:translateX(-50%)}
+</style>
+</head>
+<body>
+<div class="stage">
+  <h1>H6022 Remote — variante mobile (Android)</h1>
+  <p class="sub">Prototipo navigabile basato sulla UI Tauri attuale. Trascina le maniglie 1/2/T, usa pizzico o rotella sullo scope per cambiare t/div, apri Controlli, Decoder, Strumenti e il menu ⋮.</p>
+  <div class="pick" id="pick">
+    <button data-f="portrait" class="on">Telefono verticale</button>
+    <button data-f="landscape">Telefono orizzontale</button>
+    <button data-f="tablet">Tablet</button>
+    <button data-f="connect">Schermata di connessione</button>
+  </div>
+
+  <div class="device portrait" id="dev">
+    <div class="app">
+      <div class="status"><span>9:41</span><span>▲ ◆ 82%</span></div>
+
+      <div class="top">
+        <button class="conn" id="connChip" aria-label="Connessione">
+          <span class="dot"></span><span class="host mono">192.168.1.40:6022</span><span class="lat mono" id="lat">12 ms</span>
+        </button>
+        <button class="btn icon" id="single" aria-label="Acquisizione singola" title="Single">1×</button>
+        <button class="btn stop" id="run">Stop</button>
+        <button class="btn icon" id="menuBtn" aria-label="Menu">⋮</button>
+      </div>
+
+      <div class="menu" id="menu">
+        <button data-act="png">Salva immagine <span>⤓</span></button>
+        <button data-act="rec">Registrazioni <span>›</span></button>
+        <button data-act="auto">Autoset <span>✦</span></button>
+        <hr>
+        <button data-act="help">Spiega (i) <span>?</span></button>
+        <button data-act="lang">Lingua <span class="mono">IT</span></button>
+        <hr>
+        <button data-act="disc" class="danger">Disconnetti</button>
+      </div>
+
+      <div class="body">
+        <div class="main">
+          <div class="scopewrap" id="scopewrap">
+            <canvas id="cv"></canvas>
+            <div class="readout">
+              <span class="tag h mono" id="rTime">500 µs/div</span>
+              <span class="tag c1 mono" id="rC1">1 1 V</span>
+              <span class="tag c2 mono" id="rC2">2 2 V</span>
+              <span class="tag t mono" id="rTrig">T ↑ 0.40 V</span>
+              <span class="tag state run mono" id="rState">RUN</span>
+            </div>
+            <div class="handle c1" id="h1">1</div>
+            <div class="handle c2" id="h2">2</div>
+            <div class="handle t" id="ht">T</div>
+            <div class="zoombadge mono" id="zb">500 µs/div</div>
+            <div class="hint" id="hint">Pizzica per t/div · trascina 1, 2, T</div>
+          </div>
+
+          <div class="adjust" id="adjMain"></div>
+          <div class="measures" id="measMain"></div>
+          <div class="spacer"></div>
+        </div>
+        <aside class="side" id="side">
+          <div class="sidenav" id="sidenav"></div>
+          <button class="btn stop" id="run2" style="width:100%">Stop</button>
+          <div id="adjSide"></div>
+          <div id="measSide"></div>
+        </aside>
+      </div>
+
+      <nav class="nav" id="nav"></nav>
+
+      <div class="scrim" id="scrim"></div>
+      <div class="sheet" id="sheet">
+        <div class="grab"></div>
+        <div class="shead"><h2 id="sTitle">Controlli</h2><button class="btn icon" id="sClose" aria-label="Chiudi">✕</button></div>
+        <div class="sbody" id="sBody"></div>
+      </div>
+
+      <div class="connect hide" id="connect">
+        <div class="brand">
+          <div class="logo"><svg width="30" height="30" viewBox="0 0 30 30" fill="none"><path d="M2 15h5l3-9 5 18 4-14 3 5h6" stroke="#3fd68a" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
+          <h2>Collegati all'oscilloscopio</h2>
+          <p>Avvia sul computer collegato all'Hantek:</p>
+          <p class="mono" style="color:#cfd5dd;font-size:12px;margin-top:2px">h6022 serve --lan</p>
+        </div>
+        <div class="form">
+          <div class="two">
+            <div class="field"><label>Host</label><input id="iHost" value="192.168.1.40" inputmode="decimal"></div>
+            <div class="field"><label>Porta</label><input id="iPort" value="6022" inputmode="numeric"></div>
+          </div>
+          <div class="field"><label>Token</label><input id="iTok" value="••••••••••••" type="text"></div>
+          <button class="cbtn" id="doConnect">Connetti</button>
+          <div class="recent">
+            <div class="rt">Recenti</div>
+            <button class="rec" data-h="192.168.1.40"><span class="d" style="background:var(--ok)"></span><div><b>Banco laboratorio</b><small>192.168.1.40:6022</small></div><span class="go">›</span></button>
+            <button class="rec" data-h="10.0.0.12"><span class="d" style="background:#4a5568"></span><div><b>Raspberry officina</b><small>10.0.0.12:6022</small></div><span class="go">›</span></button>
+            <button class="rec" data-h="sim"><span class="d" style="background:var(--acc)"></span><div><b>Prova con il simulatore</b><small>nessun hardware richiesto</small></div><span class="go">›</span></button>
+          </div>
+        </div>
+      </div>
+
+      <div class="toast" id="toast"></div>
+    </div>
+  </div>
+
+  <div class="notes">
+    <b>Cosa cambia rispetto al desktop.</b> Barra in alto ridotta a connessione, 1×, Run/Stop e menu ⋮ (lingua, Spiega, registrazioni, disconnessione); niente chip MCP né footer. Regolazione rapida con selettore Tempo/CH1/CH2/Trig e −/+ da 52 px. Maniglie 1, 2, T da 34 px con area di tocco estesa, pizzico per t/div. Quattro misure sempre visibili, tabella completa nel foglio. Il <code>ControlPanel</code> diventa un foglio dal basso (in orizzontale un pannello laterale) con righe da 52 px. In orizzontale e su tablet lo scope occupa tutto lo spazio a sinistra e i comandi stanno in una colonna a destra.
+  </div>
+</div>
+
+<script>
+(() => {
+const $ = s => document.querySelector(s)
+const dev = $('#dev')
+
+/* ---------- stato ---------- */
+const TDIV = [1e-6,2e-6,5e-6,10e-6,20e-6,50e-6,100e-6,200e-6,500e-6,1e-3,2e-3,5e-3,10e-3,20e-3,50e-3,0.1,0.2,0.5,1]
+const VDIV = [0.02,0.05,0.1,0.2,0.5,1,2,5]
+const S = {
+  running:true, single:false, ti:8, sel:'time',
+  ch:[{on:true,vi:5,off:1.2,coupling:'DC',probe:'×10'},{on:true,vi:6,off:-2.2,coupling:'DC',probe:'×10'}],
+  trig:{level:0.4,src:0,edge:'↑',mode:'Auto'}, rate:'1 MS/s', avg:'1',
+  cursors:false, fft:false, decoder:'UART', recording:false, t0:0, frozen:0
+}
+const fmtT = s => s>=1? s+' s' : s>=1e-3? +(s*1e3).toPrecision(3)+' ms' : +(s*1e6).toPrecision(3)+' µs'
+const fmtV = v => Math.abs(v)>=1? +v.toPrecision(3)+' V' : +(v*1e3).toPrecision(3)+' mV'
+
+/* ---------- segnali simulati ---------- */
+const sig1 = t => 1.65*Math.sin(2*Math.PI*1000*t) + (Math.random()-.5)*0.04
+const sig2 = t => ((((t*1000*4)%1)+1)%1 < .3 ? 3.3 : 0) + (Math.random()-.5)*0.05
+
+/* ---------- canvas ---------- */
+const cv = $('#cv'), ctx = cv.getContext('2d'), wrap = $('#scopewrap')
+let W=0,H=0
+function resize(){ const r=wrap.getBoundingClientRect(), d=devicePixelRatio||1; W=r.width; H=r.height; cv.width=W*d; cv.height=H*d; ctx.setTransform(d,0,0,d,0,0); placeHandles() }
+new ResizeObserver(resize).observe(wrap)
+
+const yOf = (ch,v) => H/2 - ((v/VDIV[S.ch[ch].vi]) + S.ch[ch].off) * (H/8)
+const vOfY = (ch,y) => ((H/2 - y)/(H/8) - S.ch[ch].off) * VDIV[S.ch[ch].vi]
+
+function draw(now){
+  ctx.clearRect(0,0,W,H)
+  ctx.strokeStyle='#1a1f27'; ctx.lineWidth=1
+  for(let i=1;i<10;i++){ const x=Math.round(i*W/10)+.5; ctx.beginPath(); ctx.moveTo(x,0); ctx.lineTo(x,H); ctx.stroke() }
+  for(let i=1;i<8;i++){ const y=Math.round(i*H/8)+.5; ctx.beginPath(); ctx.moveTo(0,y); ctx.lineTo(W,y); ctx.stroke() }
+  ctx.strokeStyle='#2a313b'; ctx.beginPath(); ctx.moveTo(W/2+.5,0); ctx.lineTo(W/2+.5,H); ctx.moveTo(0,H/2+.5); ctx.lineTo(W,H/2+.5); ctx.stroke()
+  // trigger
+  const ty = yOf(S.trig.src,S.trig.level)
+  ctx.setLineDash([5,5]); ctx.strokeStyle='#ff9f4380'; ctx.beginPath(); ctx.moveTo(0,ty); ctx.lineTo(W,ty); ctx.stroke(); ctx.setLineDash([])
+  // tracce
+  if(S.running) S.t0 = (now/1000)
+  const span = TDIV[S.ti]*10, N = Math.min(900, Math.max(200, W*1.5))
+  // allineamento al trigger: fronte di salita del segnale sorgente
+  const period = S.trig.src===0? 1e-3 : 1e-3/4
+  const lvl = Math.max(-1.6,Math.min(1.6,S.trig.level))
+  const phase = S.trig.src===0 ? Math.asin(lvl/1.65)/(2*Math.PI)*1e-3 : 0
+  const tStart = -span/2 + phase
+  ;[0,1].forEach(c => {
+    if(!S.ch[c].on) return
+    ctx.strokeStyle = c? '#43c6f3' : '#f5c842'; ctx.lineWidth=1.6; ctx.beginPath()
+    for(let i=0;i<N;i++){
+      const t = tStart + span*i/(N-1)
+      const v = (c? sig2 : sig1)(t + (S.running? 0 : 0))
+      const x = W*i/(N-1), y = yOf(c,v)
+      i? ctx.lineTo(x,y) : ctx.moveTo(x,y)
+    }
+    ctx.stroke()
+  })
+  if(S.fft){
+    ctx.fillStyle='#8ab4ff30'
+    for(let i=0;i<60;i++){ const h = (i%6===1? .55 : i%6===3? .18 : .04 + Math.random()*.03)*H; ctx.fillRect(i*W/60+1,H-h,W/60-2,h) }
+  }
+  if(S.cursors){
+    ctx.strokeStyle='#c792ea'; ctx.setLineDash([3,4])
+    ;[.32,.57].forEach(f=>{ ctx.beginPath(); ctx.moveTo(W*f,0); ctx.lineTo(W*f,H); ctx.stroke() })
+    ctx.setLineDash([])
+    ctx.fillStyle='#c792ea'; ctx.font='600 11px JetBrains Mono, monospace'
+    ctx.fillText('Δt '+fmtT(TDIV[S.ti]*2.5)+'  1/Δt '+(1/(TDIV[S.ti]*2.5)>=1e3? (1/(TDIV[S.ti]*2.5)/1e3).toPrecision(3)+' kHz' : (1/(TDIV[S.ti]*2.5)).toPrecision(3)+' Hz'), W*.32+6, H-10)
+  }
+  requestAnimationFrame(draw)
+}
+requestAnimationFrame(draw)
+
+/* ---------- maniglie ---------- */
+function placeHandles(){
+  $('#h1').style.top = Math.max(17,Math.min(H-17, yOf(0,0)))+'px'
+  $('#h2').style.top = Math.max(17,Math.min(H-17, yOf(1,0)))+'px'
+  $('#ht').style.top = Math.max(17,Math.min(H-17, yOf(S.trig.src,S.trig.level)))+'px'
+  $('#h1').classList.toggle('off',!S.ch[0].on); $('#h2').classList.toggle('off',!S.ch[1].on)
+}
+function drag(el, onMove){
+  el.addEventListener('pointerdown', e => {
+    e.preventDefault(); e.stopPropagation(); el.setPointerCapture(e.pointerId)
+    const top = wrap.getBoundingClientRect().top
+    const mv = ev => { onMove(Math.max(0,Math.min(H, ev.clientY - top))); placeHandles(); refresh() }
+    const up = () => { el.removeEventListener('pointermove',mv); el.removeEventListener('pointerup',up); el.removeEventListener('pointercancel',up) }
+    el.addEventListener('pointermove',mv); el.addEventListener('pointerup',up); el.addEventListener('pointercancel',up)
+  })
+}
+drag($('#h1'), y => { S.ch[0].off = Math.round(((H/2-y)/(H/8))*10)/10; S.sel='c1' })
+drag($('#h2'), y => { S.ch[1].off = Math.round(((H/2-y)/(H/8))*10)/10; S.sel='c2' })
+drag($('#ht'), y => { S.trig.level = Math.round(vOfY(S.trig.src,y)*100)/100; S.sel='trig' })
+
+/* ---------- pizzico / rotella ---------- */
+const pts = new Map(); let pinch0 = null, ti0 = 0, badgeT
+function badge(){ const b=$('#zb'); b.textContent=fmtT(TDIV[S.ti])+'/div'; b.classList.add('show'); clearTimeout(badgeT); badgeT=setTimeout(()=>b.classList.remove('show'),700); $('#hint').style.opacity=0 }
+wrap.addEventListener('pointerdown', e => { pts.set(e.pointerId,e.clientX); if(pts.size===2){ const [a,b]=[...pts.values()]; pinch0=Math.abs(a-b); ti0=S.ti } })
+wrap.addEventListener('pointermove', e => {
+  if(!pts.has(e.pointerId)) return; pts.set(e.pointerId,e.clientX)
+  if(pts.size===2 && pinch0){ const [a,b]=[...pts.values()]; const r=Math.abs(a-b)/pinch0; const ni=Math.max(0,Math.min(TDIV.length-1, ti0 - Math.round(Math.log2(r)*2))); if(ni!==S.ti){S.ti=ni; S.sel='time'; badge(); refresh()} }
+})
+const endP = e => { pts.delete(e.pointerId); if(pts.size<2) pinch0=null }
+wrap.addEventListener('pointerup',endP); wrap.addEventListener('pointercancel',endP)
+wrap.addEventListener('wheel', e => { e.preventDefault(); const ni=Math.max(0,Math.min(TDIV.length-1,S.ti+(e.deltaY>0?1:-1))); if(ni!==S.ti){S.ti=ni; S.sel='time'; badge(); refresh()} }, {passive:false})
+
+/* ---------- regolazione rapida ---------- */
+const SEL = {
+  time:{k:'Base dei tempi', v:()=>fmtT(TDIV[S.ti])+'/div', d:n=>{S.ti=Math.max(0,Math.min(TDIV.length-1,S.ti+n))}},
+  c1:{k:'CH1 · V/div', v:()=>fmtV(VDIV[S.ch[0].vi]), d:n=>{S.ch[0].vi=Math.max(0,Math.min(VDIV.length-1,S.ch[0].vi+n))}},
+  c2:{k:'CH2 · V/div', v:()=>fmtV(VDIV[S.ch[1].vi]), d:n=>{S.ch[1].vi=Math.max(0,Math.min(VDIV.length-1,S.ch[1].vi+n))}},
+  trig:{k:'Livello trigger', v:()=>(S.trig.level>=0?'+':'')+S.trig.level.toFixed(2)+' V', d:n=>{S.trig.level=Math.round((S.trig.level+n*0.1)*100)/100}},
+}
+function adjustHTML(){
+  return `<div class="adjust" style="padding:0">
+    <div class="seg4">${[['time','Tempo'],['c1','CH1'],['c2','CH2'],['trig','Trig']].map(([k,l])=>`<button data-k="${k}" class="${S.sel===k?'on':''}">${l}</button>`).join('')}</div>
+    <div class="stepper"><button class="sbtn" data-d="-1" aria-label="Diminuisci">−</button>
+      <div class="val"><span class="k">${SEL[S.sel].k}</span><span class="v">${SEL[S.sel].v()}</span></div>
+      <button class="sbtn" data-d="1" aria-label="Aumenta">+</button></div></div>`
+}
+function bindAdjust(root){
+  root.querySelectorAll('.seg4 button').forEach(b=>b.onclick=()=>{S.sel=b.dataset.k; refresh()})
+  root.querySelectorAll('.sbtn').forEach(b=>b.onclick=()=>{SEL[S.sel].d(+b.dataset.d); if(S.sel==='time') badge(); refresh()})
+}
+
+/* ---------- misure ---------- */
+function meas(){
+  const j = () => (Math.random()-.5)
+  return [
+    {l:'Vpp',c:'var(--c1)',v:(3.30+j()*0.02).toFixed(2)+' V'},
+    {l:'Frequenza',c:'var(--c1)',v:(1.000+j()*0.002).toFixed(3)+' kHz'},
+    {l:'Vrms',c:'var(--c1)',v:(1.167+j()*0.006).toFixed(3)+' V'},
+    {l:'Duty',c:'var(--c2)',v:(30.0+j()*0.3).toFixed(1)+' %'},
+  ]
+}
+let mCache = meas()
+const measHTML = () => `<div class="mhead"><span>Misure</span><button class="lnk" data-open="meas">Tutte ›</button></div>
+  <div class="mgrid">${mCache.map(m=>`<div class="mcard"><div class="l"><i style="background:${m.c}"></i>${m.l}</div><div class="v">${m.v}</div></div>`).join('')}</div>`
+setInterval(()=>{ if(S.running){ mCache=meas(); renderMeas() } }, 600)
+function renderMeas(){ $('#measMain').innerHTML=measHTML(); $('#measSide').innerHTML=measHTML(); document.querySelectorAll('[data-open=meas]').forEach(b=>b.onclick=()=>openSheet('meas')) }
+
+/* ---------- navigazione ---------- */
+const ICONS = {
+  scope:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="4" width="19" height="16" rx="3"/><path d="M5 13h3l2-5 3 9 2-6 1.5 2H19"/></svg>',
+  controls:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg>',
+  decoder:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 15h3V9h4v6h3V9h4v6h4"/></svg>',
+  tools:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 5.5a4 4 0 0 0-5 5L4 16l4 4 5.5-5.5a4 4 0 0 0 5-5l-2.5 2.5-2-2z"/></svg>',
+}
+const TABS = [['scope','Scope'],['controls','Controlli'],['decoder','Decoder'],['tools','Strumenti']]
+let tab = 'scope'
+function renderNav(){
+  $('#nav').innerHTML = TABS.map(([k,l])=>`<button data-t="${k}" class="${tab===k?'on':''}">${ICONS[k]}<span>${l}</span></button>`).join('')
+  $('#sidenav').innerHTML = TABS.map(([k,l])=>`<button data-t="${k}" class="${tab===k?'on':''}" aria-label="${l}" title="${l}">${ICONS[k]}</button>`).join('')
+  document.querySelectorAll('[data-t]').forEach(b=>b.onclick=()=>{ b.dataset.t==='scope'? closeSheet() : openSheet(b.dataset.t) })
+}
+
+/* ---------- foglio ---------- */
+let sheetKind = null, openAcc = 'ch'
+const opt = (on,l,a) => `<button class="opt ${on?'on':''}" ${a}>${l}</button>`
+function controlsHTML(){
+  const ch = c => `
+    <div class="row"><span class="lb">Attivo</span><button class="tgl c${c+1} ${S.ch[c].on?'on':''}" data-tg="ch${c}"></button></div>
+    <div class="row"><span class="lb">V/div</span><div class="mini"><button data-vd="${c}:-1">−</button><span>${fmtV(VDIV[S.ch[c].vi])}</span><button data-vd="${c}:1">+</button></div></div>
+    <div class="row"><span class="lb">Accoppiamento</span><div class="chips">${['DC','AC'].map(x=>opt(S.ch[c].coupling===x,x,`data-cp="${c}:${x}"`)).join('')}</div></div>
+    <div class="row"><span class="lb">Sonda</span><div class="chips">${['×1','×10'].map(x=>opt(S.ch[c].probe===x,x,`data-pr="${c}:${x}"`)).join('')}</div></div>`
+  const acc = (id,title,dot,inner) => `<div class="acc ${openAcc===id?'open':''}"><button data-acc="${id}">${dot?`<i style="width:10px;height:10px;border-radius:3px;background:${dot}"></i>`:''}${title}<span class="chev">›</span></button><div class="in">${inner}</div></div>`
+  return [
+    acc('ch','Canale 1','var(--c1)',ch(0)),
+    acc('ch2','Canale 2','var(--c2)',ch(1)),
+    acc('h','Orizzontale',null,`
+      <div class="row"><span class="lb">Tempo/div</span><div class="mini"><button data-td="-1">−</button><span>${fmtT(TDIV[S.ti])}</span><button data-td="1">+</button></div></div>
+      <div class="row"><span class="lb">Campionamento</span><div class="chips">${['1 MS/s','8 MS/s','48 MS/s'].map(x=>opt(S.rate===x,x.replace(' MS/s','M'),`data-rt="${x}"`)).join('')}</div></div>
+      <div class="row"><span class="lb">Media</span><div class="chips">${['1','4','16'].map(x=>opt(S.avg===x,x,`data-av="${x}"`)).join('')}</div></div>`),
+    acc('t','Trigger','var(--trg)',`
+      <div class="row"><span class="lb">Modo</span><div class="chips">${['Auto','Normale','Singolo'].map(x=>opt(S.trig.mode===x,x,`data-tm="${x}"`)).join('')}</div></div>
+      <div class="row"><span class="lb">Sorgente</span><div class="chips">${opt(S.trig.src===0,'CH1','data-ts="0"')+opt(S.trig.src===1,'CH2','data-ts="1"')}</div></div>
+      <div class="row"><span class="lb">Fronte</span><div class="chips">${['↑','↓'].map(x=>opt(S.trig.edge===x,x,`data-te="${x}"`)).join('')}</div></div>
+      <div class="row"><span class="lb">Livello</span><div class="mini"><button data-tl="-1">−</button><span>${S.trig.level.toFixed(2)} V</span><button data-tl="1">+</button></div></div>`),
+  ].join('')
+}
+function decoderHTML(){
+  const bytes = S.decoder==='UART'? ['0x48 H','0x65 e','0x6C l','0x6C l','0x6F o'] : S.decoder==='I²C'? ['S','0x3C W','ACK','0x00','ACK','0xAF','P'] : ['0x9F','0xEF','0x40','0x18']
+  const colors = ['#8ab4ff','#c792ea','#3fd68a','#f5c842','#43c6f3','#ff9f43','#8ab4ff']
+  return `<div class="row"><span class="lb">Protocollo</span><div class="chips">${['UART','I²C','SPI'].map(x=>opt(S.decoder===x,x,`data-dc="${x}"`)).join('')}</div></div>
+    <div class="row"><span class="lb">Ingresso</span><div class="chips">${opt(true,'CH2','')}${opt(false,'CH1','')}</div></div>
+    ${S.decoder==='UART'?`<div class="row"><span class="lb">Baud</span><div class="chips">${['9600','115200'].map(x=>opt(x==='115200',x,'')).join('')}</div></div>`:''}
+    <div class="dec">${bytes.map((b,i)=>`<div class="blk" style="left:${2+i*(96/bytes.length)}%;width:${96/bytes.length-1.5}%;background:${colors[i%colors.length]}">${b}</div>`).join('')}</div>
+    <table class="mtable"><tr><th>Tempo</th><th>Dato</th></tr>${bytes.map((b,i)=>`<tr><td class="mono" style="color:var(--dim)">${(i*86.8).toFixed(1)} µs</td><td class="n">${b}</td></tr>`).join('')}</table>`
+}
+function toolsHTML(){
+  const t = (k,ic,l,s,on) => `<button class="tile" data-tool="${k}"><span class="ic">${ic}</span><span>${l}<small>${s}</small></span>${on===undefined?'<span style="margin-left:auto;color:var(--dim)">›</span>':`<span class="tgl ${on?'on':''}"></span>`}</button>`
+  return [
+    t('cursors','⇹','Cursori','Δt e ΔV trascinabili',S.cursors),
+    t('fft','▥','FFT','Spettro sovrapposto',S.fft),
+    t('rec','●','Registrazione','Sul server remoto',S.recording),
+    t('png','⤓','Salva immagine','PNG nella cartella dell\'app'),
+    t('auto','✦','Autoset','Adatta tempo e scale al segnale'),
+  ].join('')
+}
+function measTableHTML(){
+  const rows=[['Vpp','3.30 V','3.31 V'],['Vmax','1.65 V','3.31 V'],['Vmin','−1.65 V','0.00 V'],['Vmedia','0.00 V','0.99 V'],['Vrms','1.167 V','1.81 V'],['Frequenza','1.000 kHz','4.000 kHz'],['Periodo','1.000 ms','250.0 µs'],['Duty','50.0 %','30.0 %'],['Salita','—','42 ns']]
+  return `<table class="mtable"><tr><th>Misura</th><th style="color:var(--c1)">CH1</th><th style="color:var(--c2)">CH2</th></tr>${rows.map(r=>`<tr><td>${r[0]}</td><td class="n">${r[1]}</td><td class="n">${r[2]}</td></tr>`).join('')}</table>`
+}
+const TITLES = {controls:'Controlli',decoder:'Decoder',tools:'Strumenti',meas:'Tutte le misure',rec:'Registrazioni'}
+function recHTML(){ return ['2026-12-08 10:42 · 12 s','2026-12-07 18:03 · 4 s','2026-12-05 09:11 · 31 s'].map(r=>`<button class="tile"><span class="ic">▶</span><span class="mono" style="font-size:13px">${r}<small>sul server 192.168.1.40</small></span></button>`).join('') }
+function openSheet(kind){
+  sheetKind = kind; if(TABS.some(t=>t[0]===kind)) tab = kind
+  $('#sTitle').textContent = TITLES[kind]
+  renderSheet(); $('#sheet').classList.add('show'); $('#scrim').classList.add('show'); renderNav(); closeMenu()
+}
+function closeSheet(){ sheetKind=null; tab='scope'; $('#sheet').classList.remove('show'); $('#scrim').classList.remove('show'); renderNav() }
+function renderSheet(){
+  if(!sheetKind) return
+  const b = $('#sBody')
+  b.innerHTML = {controls:controlsHTML,decoder:decoderHTML,tools:toolsHTML,meas:measTableHTML,rec:recHTML}[sheetKind]()
+  const on = (sel,fn) => b.querySelectorAll(sel).forEach(el=>el.onclick=()=>{ fn(el); refresh() })
+  on('[data-acc]', el=>{ openAcc = openAcc===el.dataset.acc? '' : el.dataset.acc })
+  on('[data-tg]', el=>{ const c=+el.dataset.tg.slice(2); S.ch[c].on=!S.ch[c].on })
+  on('[data-vd]', el=>{ const [c,d]=el.dataset.vd.split(':').map(Number); S.ch[c].vi=Math.max(0,Math.min(VDIV.length-1,S.ch[c].vi+d)) })
+  on('[data-cp]', el=>{ const [c,x]=el.dataset.cp.split(':'); S.ch[+c].coupling=x })
+  on('[data-pr]', el=>{ const [c,x]=el.dataset.pr.split(':'); S.ch[+c].probe=x })
+  on('[data-td]', el=>{ S.ti=Math.max(0,Math.min(TDIV.length-1,S.ti+ +el.dataset.td)) })
+  on('[data-rt]', el=>{ S.rate=el.dataset.rt })
+  on('[data-av]', el=>{ S.avg=el.dataset.av })
+  on('[data-tm]', el=>{ S.trig.mode=el.dataset.tm })
+  on('[data-ts]', el=>{ S.trig.src=+el.dataset.ts })
+  on('[data-te]', el=>{ S.trig.edge=el.dataset.te })
+  on('[data-tl]', el=>{ S.trig.level=Math.round((S.trig.level+ +el.dataset.tl*0.1)*100)/100 })
+  on('[data-dc]', el=>{ S.decoder=el.dataset.dc })
+  on('[data-tool]', el=>{ const k=el.dataset.tool
+    if(k==='cursors') S.cursors=!S.cursors
+    else if(k==='fft') S.fft=!S.fft
+    else if(k==='rec'){ S.recording=!S.recording; toast(S.recording?'Registrazione avviata sul server':'Registrazione salvata') }
+    else if(k==='png') toast('Immagine salvata in Immagini/H6022')
+    else if(k==='auto') autoset()
+  })
+}
+$('#scrim').onclick = closeSheet; $('#sClose').onclick = closeSheet
+
+/* ---------- barra in alto ---------- */
+function setRun(r){ S.running=r; S.single=false; refresh() }
+$('#run').onclick = $('#run2').onclick = () => setRun(!S.running)
+$('#single').onclick = () => { S.running=true; S.single=true; refresh(); setTimeout(()=>{ S.running=false; refresh() }, 350) }
+const closeMenu = () => $('#menu').classList.remove('show')
+$('#menuBtn').onclick = e => { e.stopPropagation(); $('#menu').classList.toggle('show') }
+document.addEventListener('click', e => { if(!e.target.closest('#menu')) closeMenu() })
+$('#menu').querySelectorAll('button').forEach(b=>b.onclick=()=>{ closeMenu(); const a=b.dataset.act
+  if(a==='png') toast('Immagine salvata in Immagini/H6022')
+  if(a==='rec') openSheet('rec')
+  if(a==='auto') autoset()
+  if(a==='help') toast('Modalità Spiega: tocca un elemento')
+  if(a==='lang') toast('Lingua: Italiano / English')
+  if(a==='disc') showConnect(true)
+})
+$('#connChip').onclick = () => showConnect(true)
+function autoset(){ S.ti=8; S.ch[0].vi=5; S.ch[1].vi=6; S.ch[0].off=1.2; S.ch[1].off=-2.2; S.trig.level=0.4; refresh(); toast('Autoset applicato') }
+
+/* ---------- connessione ---------- */
+function showConnect(v){ $('#connect').classList.toggle('hide',!v); closeSheet() }
+$('#doConnect').onclick = () => { showConnect(false); toast('Connesso a '+$('#iHost').value+':'+$('#iPort').value) }
+document.querySelectorAll('.rec[data-h]').forEach(b=>b.onclick=()=>{ if(b.dataset.h!=='sim') $('#iHost').value=b.dataset.h; showConnect(false); toast(b.dataset.h==='sim'?'Simulatore avviato':'Connesso a '+b.dataset.h) })
+
+let toastT
+function toast(m){ const t=$('#toast'); t.textContent=m; t.classList.add('show'); clearTimeout(toastT); toastT=setTimeout(()=>t.classList.remove('show'),1600) }
+setInterval(()=>{ $('#lat').textContent = (9+Math.round(Math.random()*8))+' ms' }, 1500)
+
+/* ---------- rendering ---------- */
+function refresh(){
+  $('#rTime').textContent = fmtT(TDIV[S.ti])+'/div'
+  $('#rC1').textContent = S.ch[0].on? '1 · '+fmtV(VDIV[S.ch[0].vi]) : '1 · off'
+  $('#rC2').textContent = S.ch[1].on? '2 · '+fmtV(VDIV[S.ch[1].vi]) : '2 · off'
+  $('#rTrig').textContent = 'T '+S.trig.edge+' '+S.trig.level.toFixed(2)+' V'
+  const st = $('#rState'); st.textContent = S.running? (S.single?'SINGLE':'RUN') : 'STOP'; st.className = 'tag state mono '+(S.running?'run':'stop')
+  ;['#run','#run2'].forEach(s=>{ const b=$(s); b.textContent=S.running?'Stop':'Run'; b.className='btn '+(S.running?'stop':'run') ; if(s==='#run2') b.style.width='100%' })
+  $('#adjMain').innerHTML = adjustHTML(); bindAdjust($('#adjMain'))
+  $('#adjSide').innerHTML = adjustHTML(); bindAdjust($('#adjSide'))
+  placeHandles(); renderSheet()
+}
+
+/* ---------- selettore formato ---------- */
+document.querySelectorAll('#pick button').forEach(b=>b.onclick=()=>{
+  document.querySelectorAll('#pick button').forEach(x=>x.classList.toggle('on',x===b))
+  const f=b.dataset.f
+  if(f==='connect'){ showConnect(true); return }
+  showConnect(false); dev.className='device '+f; closeSheet(); setTimeout(resize,280)
+})
+
+renderNav(); renderMeas(); refresh()
+})()
+</script>
+</body>
+</html>

@@ -3,6 +3,30 @@
 Changes in each release of Hantek Oscilloscope. The installers are on the
 [Releases](https://github.com/adapt-to-it/hantek-oscilloscope/releases) page.
 
+## 0.2.11
+
+### Added
+- Android app, in testing: an APK on the Releases page for arm64, armv7 and x86_64 phones and
+  tablets. It connects to an `h6022 serve --lan` on another computer of the local network; the
+  oscilloscope on the phone's USB port (OTG) is not supported yet. The phone layout has a connect
+  screen, quick adjust for timebase, V/div and trigger, measurements, the decoder, the spectrum
+  and the recordings, bottom tabs in portrait and a side rail in landscape, and pinch on the trace
+  for t/div and V/div. Files are saved in `Download/h6022-recordings`. In help mode a tap shows the
+  help of a control without triggering it.
+
+### Changed
+- A remote recording download resumes on its own after a dropped connection, from the byte
+  reached, up to 10 attempts; the bar shows the attempt in progress. A transfer that sends nothing
+  for 30 s counts as dropped.
+- The decoder settings are kept across restarts.
+
+### Fixed
+- Trigger with short windows (under about 50 us per window): frames are no longer lost as Auto
+  frames without sync (#23).
+- USB reading on ARM boards under Linux uses heap buffers: the mapped ones are not cached and made
+  the USB thread the busiest one of `h6022 serve` (#26).
+- The "Drag 1, 2 and T" hint no longer covers the CH2 trace on short plots.
+
 ## 0.2.10
 
 ### Added

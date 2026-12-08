@@ -55,10 +55,21 @@ pub trait FrameWriter: Send {
     fn finish(self: Box<Self>) -> io::Result<RecordSummary>;
 }
 
+/// Radice al posto della home, scelta da chi avvia il programma (l'app Android: la sua cartella dati).
+static ROOT: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+/// Usa `root` al posto della home per `recordings_dir`. Vale la prima chiamata; le successive sono ignorate.
+pub fn set_recordings_root(root: PathBuf) {
+    let _ = ROOT.set(root);
+}
+
 /// Cartella predefinita delle registrazioni, `~/h6022-recordings`, creata se manca.
-/// La home viene da `HOME` su macOS e Linux, da `USERPROFILE` su Windows.
+/// La home viene da `set_recordings_root`, se chiamata, poi da `HOME` su macOS e Linux, da `USERPROFILE` su Windows.
 pub fn recordings_dir() -> io::Result<PathBuf> {
-    let home = std::env::var_os("HOME")
+    let home = ROOT
+        .get()
+        .map(|r| r.clone().into_os_string())
+        .or_else(|| std::env::var_os("HOME"))
         .filter(|h| !h.is_empty())
         .or_else(|| std::env::var_os("USERPROFILE"))
         .ok_or_else(|| {

@@ -24,9 +24,24 @@
     ontriggerlevel?: (volts: number) => void
     /** Trascinamento dei cursori: restituisce le posizioni complete. */
     oncursors?: (c: CursorPositions) => void
+    /** Variante touch: maniglie e cursori più grandi, nessuna altezza minima imposta. */
+    large?: boolean
   }
 
-  let { frame, view, display, cursors, triggerLevel, triggerSource = 0, frequencies = [null, null], oncolumns, onoffset, ontriggerlevel, oncursors }: Props = $props()
+  let { frame, view, display, cursors, triggerLevel, triggerSource = 0, frequencies = [null, null], oncolumns, onoffset, ontriggerlevel, oncursors, large = false }: Props = $props()
+  const HANDLE_W = $derived(large ? 40 : 26)
+  const HANDLE_H = $derived(large ? 32 : 20)
+  const CURSOR_HIT = $derived(large ? 28 : 10)
+  // Area di tocco attorno alle maniglie: la clip-path della freccia ritaglia anche il tocco, quindi
+  // la presa sta su un contenitore trasparente più grande di quanto si vede.
+  const HIT_W = $derived(large ? 64 : HANDLE_W)
+  const HIT_H = $derived(large ? 56 : HANDLE_H)
+
+  /** Posizione verticale di una maniglia, tenuta dentro lo schermo perché resti afferrabile. */
+  function handleY(y: number): number {
+    const half = HANDLE_H / 2
+    return Math.min(Math.max(y, half), Math.max(half, height - half))
+  }
 
   const MATH_COLOR = '#b794f6'
   const CURSOR_COLOR = '#cfd5dd'
@@ -80,11 +95,12 @@
   const readout = $derived(cursorReadout(display.cursors, cursors))
 
   // Un'etichetta per ogni linea verticale della griglia, in tempo relativo al trigger.
+  // Sotto i 60 px per divisione le etichette si sovrappongono: se ne mostra una ogni due.
   const timeLabels = $derived(
     Array.from({ length: DIVISIONS_X + 1 }, (_, i) => ({
       i,
       text: fmtSI(timeRange.start + (i / DIVISIONS_X) * timeRange.span, 's'),
-    })),
+    })).filter((label) => width / DIVISIONS_X >= 60 || label.i % 2 === 0),
   )
 
   // Puntatore sopra il grafico, in pixel CSS; null fuori dal grafico o durante un trascinamento.
@@ -155,9 +171,38 @@
     return Number((Math.round(v / step) * step).toPrecision(12))
   }
 
+  // Suggerimento sotto il grafico: sparisce dopo il primo trascinamento, ricordato tra le sessioni,
+  // e quando il grafico è troppo basso (telefono in orizzontale) perché coprirebbe le tracce.
+  const HINT_MIN_HEIGHT = 220
+  function hintSeen(key: string): boolean {
+    try {
+      return globalThis.localStorage?.getItem(key) === '1'
+    } catch {
+      return false
+    }
+  }
+  function markHintSeen(key: string): void {
+    try {
+      globalThis.localStorage?.setItem(key, '1')
+    } catch {
+      // Senza localStorage il suggerimento torna alla prossima sessione.
+    }
+  }
+  let dragLearned = $state(hintSeen('h6022.hint.drag'))
+  let cursorsLearned = $state(hintSeen('h6022.hint.cursors'))
+  let hint = $derived.by(() => {
+    if (height < HINT_MIN_HEIGHT) return null
+    if (display.cursors === 'off') return dragLearned ? null : tr('dragHint')
+    return cursorsLearned ? null : tr('dragHintCursors')
+  })
+
   function startDrag(e: PointerEvent, d: Drag): void {
     e.preventDefault()
     drag = d
+    if (!dragLearned) {
+      dragLearned = true
+      markHintSeen('h6022.hint.drag')
+    }
     const el = e.currentTarget as HTMLElement
     el.setPointerCapture(e.pointerId)
   }
@@ -198,6 +243,10 @@
   function startCursorDrag(e: PointerEvent, key: CursorKey): void {
     e.preventDefault()
     cursorDrag = key
+    if (!cursorsLearned) {
+      cursorsLearned = true
+      markHintSeen('h6022.hint.cursors')
+    }
     const el = e.currentTarget as HTMLElement
     el.setPointerCapture(e.pointerId)
   }
@@ -378,8 +427,8 @@
   })
 </script>
 
-<section class="card" style="flex:1;min-height:300px;display:flex;flex-direction:column;overflow:hidden;background:#06080a">
-  <div bind:this={plot} data-help="scope" role="presentation" onpointermove={trackPointer} onpointerleave={() => (pointer = null)} style="position:relative;flex:1;min-height:240px;overflow:hidden;cursor:crosshair;user-select:none;-webkit-user-select:none">
+<section class="card" style="flex:1;min-height:{large ? 0 : 300}px;display:flex;flex-direction:column;overflow:hidden;background:#06080a">
+  <div bind:this={plot} data-help="scope" role="presentation" onpointermove={trackPointer} onpointerleave={() => (pointer = null)} style="position:relative;flex:1;min-height:{large ? 0 : 240}px;overflow:hidden;cursor:crosshair;user-select:none;-webkit-user-select:none">
     <canvas bind:this={canvas} style="position:absolute;left:0;top:0;width:100%;height:100%;display:block"></canvas>
 
     {#if hoverReading}
@@ -394,20 +443,26 @@
     {/if}
 
     {#if frame}
-      <div class="mono" data-help="verticalOffset" role="slider" aria-label={tr('offsetCh', { n: 1 })} aria-valuenow={view.channels[0].offsetDiv} tabindex="-1" onpointerdown={(e) => startChannelDrag(e, 0)} onpointermove={moveDrag} onpointerup={endDrag} onpointercancel={endDrag} style="position:absolute;left:0;top:{zeroY(0)}px;transform:translateY(-50%);opacity:{view.channels[0].enabled ? 1 : 0.35};width:26px;height:20px;padding-right:6px;background:{CH_COLORS[0]};color:#1a1403;font-size:12px;font-weight:700;display:flex;align-items:center;justify-content:center;clip-path:polygon(0 0,70% 0,100% 50%,70% 100%,0 100%);cursor:ns-resize;touch-action:none" title={tr('dragOffsetCh', { n: 1 })}>1</div>
-      <div class="mono" data-help="verticalOffset" role="slider" aria-label={tr('offsetCh', { n: 2 })} aria-valuenow={view.channels[1].offsetDiv} tabindex="-1" onpointerdown={(e) => startChannelDrag(e, 1)} onpointermove={moveDrag} onpointerup={endDrag} onpointercancel={endDrag} style="position:absolute;left:0;top:{zeroY(1)}px;transform:translateY(-50%);opacity:{view.channels[1].enabled ? 1 : 0.35};width:26px;height:20px;padding-right:6px;background:{CH_COLORS[1]};color:#021820;font-size:12px;font-weight:700;display:flex;align-items:center;justify-content:center;clip-path:polygon(0 0,70% 0,100% 50%,70% 100%,0 100%);cursor:ns-resize;touch-action:none" title={tr('dragOffsetCh', { n: 2 })}>2</div>
-      <div class="mono" data-help="triggerLevel" role="slider" aria-label={tr('triggerLevel')} aria-valuenow={triggerLevel} tabindex="-1" onpointerdown={startTriggerDrag} onpointermove={moveDrag} onpointerup={endDrag} onpointercancel={endDrag} style="position:absolute;right:0;top:{trigY}px;transform:translateY(-50%);height:22px;padding:0 8px 0 14px;background:{CH_COLORS[triggerSource]};color:#1a1403;font-size:12px;font-weight:700;display:flex;align-items:center;gap:6px;clip-path:polygon(0 50%,10px 0,100% 0,100% 100%,10px 100%);cursor:ns-resize;touch-action:none" title={tr('dragTrigger')}>T <span style="font-weight:500">{fmtSI(triggerLevel, 'V')}</span></div>
+      <div data-help="verticalOffset" role="slider" aria-label={tr('offsetCh', { n: 1 })} aria-valuenow={view.channels[0].offsetDiv} tabindex="-1" onpointerdown={(e) => startChannelDrag(e, 0)} onpointermove={moveDrag} onpointerup={endDrag} onpointercancel={endDrag} style="position:absolute;left:0;top:{handleY(zeroY(0))}px;transform:translateY(-50%);width:{HIT_W}px;height:{HIT_H}px;display:flex;align-items:center;cursor:ns-resize;touch-action:none" title={tr('dragOffsetCh', { n: 1 })}>
+        <div class="mono" style="pointer-events:none;opacity:{view.channels[0].enabled ? 1 : 0.35};width:{HANDLE_W}px;height:{HANDLE_H}px;padding-right:6px;background:{CH_COLORS[0]};color:#1a1403;font-size:12px;font-weight:700;display:flex;align-items:center;justify-content:center;clip-path:polygon(0 0,70% 0,100% 50%,70% 100%,0 100%)">1</div>
+      </div>
+      <div data-help="verticalOffset" role="slider" aria-label={tr('offsetCh', { n: 2 })} aria-valuenow={view.channels[1].offsetDiv} tabindex="-1" onpointerdown={(e) => startChannelDrag(e, 1)} onpointermove={moveDrag} onpointerup={endDrag} onpointercancel={endDrag} style="position:absolute;left:0;top:{handleY(zeroY(1))}px;transform:translateY(-50%);width:{HIT_W}px;height:{HIT_H}px;display:flex;align-items:center;cursor:ns-resize;touch-action:none" title={tr('dragOffsetCh', { n: 2 })}>
+        <div class="mono" style="pointer-events:none;opacity:{view.channels[1].enabled ? 1 : 0.35};width:{HANDLE_W}px;height:{HANDLE_H}px;padding-right:6px;background:{CH_COLORS[1]};color:#021820;font-size:12px;font-weight:700;display:flex;align-items:center;justify-content:center;clip-path:polygon(0 0,70% 0,100% 50%,70% 100%,0 100%)">2</div>
+      </div>
+      <div data-help="triggerLevel" role="slider" aria-label={tr('triggerLevel')} aria-valuenow={triggerLevel} tabindex="-1" onpointerdown={startTriggerDrag} onpointermove={moveDrag} onpointerup={endDrag} onpointercancel={endDrag} style="position:absolute;right:0;top:{handleY(trigY)}px;transform:translateY(-50%);min-width:{HIT_W}px;height:{HIT_H}px;display:flex;align-items:center;justify-content:flex-end;cursor:ns-resize;touch-action:none" title={tr('dragTrigger')}>
+        <div class="mono" style="pointer-events:none;height:{large ? 32 : 22}px;padding:0 {large ? 12 : 8}px 0 14px;background:{CH_COLORS[triggerSource]};color:#1a1403;font-size:12px;font-weight:700;display:flex;align-items:center;gap:6px;clip-path:polygon(0 50%,10px 0,100% 0,100% 100%,10px 100%)">T <span style="font-weight:500">{fmtSI(triggerLevel, 'V')}</span></div>
+      </div>
       {#if tmX !== null}
         <div style="position:absolute;top:0;left:{tmX}px;transform:translateX(-50%);width:0;height:0;border-left:7px solid transparent;border-right:7px solid transparent;border-top:11px solid {CH_COLORS[triggerSource]}" title={tr('triggerInstant')}></div>
       {/if}
 
       {#if showTime}
-        <div class="mono" data-help="cursors" role="slider" aria-label={tr('cursorLabel', { name: 't1' })} aria-valuenow={cursors.t1} tabindex="-1" onpointerdown={(e) => startCursorDrag(e, 't1')} onpointermove={moveCursorDrag} onpointerup={endCursorDrag} onpointercancel={endCursorDrag} style="position:absolute;top:0;bottom:0;left:{timeToX(cursors.t1) - 5}px;width:10px;cursor:ew-resize;touch-action:none"></div>
-        <div class="mono" data-help="cursors" role="slider" aria-label={tr('cursorLabel', { name: 't2' })} aria-valuenow={cursors.t2} tabindex="-1" onpointerdown={(e) => startCursorDrag(e, 't2')} onpointermove={moveCursorDrag} onpointerup={endCursorDrag} onpointercancel={endCursorDrag} style="position:absolute;top:0;bottom:0;left:{timeToX(cursors.t2) - 5}px;width:10px;cursor:ew-resize;touch-action:none"></div>
+        <div class="mono" data-help="cursors" role="slider" aria-label={tr('cursorLabel', { name: 't1' })} aria-valuenow={cursors.t1} tabindex="-1" onpointerdown={(e) => startCursorDrag(e, 't1')} onpointermove={moveCursorDrag} onpointerup={endCursorDrag} onpointercancel={endCursorDrag} style="position:absolute;top:0;bottom:0;left:{timeToX(cursors.t1) - CURSOR_HIT / 2}px;width:{CURSOR_HIT}px;cursor:ew-resize;touch-action:none"></div>
+        <div class="mono" data-help="cursors" role="slider" aria-label={tr('cursorLabel', { name: 't2' })} aria-valuenow={cursors.t2} tabindex="-1" onpointerdown={(e) => startCursorDrag(e, 't2')} onpointermove={moveCursorDrag} onpointerup={endCursorDrag} onpointercancel={endCursorDrag} style="position:absolute;top:0;bottom:0;left:{timeToX(cursors.t2) - CURSOR_HIT / 2}px;width:{CURSOR_HIT}px;cursor:ew-resize;touch-action:none"></div>
       {/if}
       {#if showVolt}
-        <div class="mono" data-help="cursors" role="slider" aria-label={tr('cursorLabel', { name: 'V1' })} aria-valuenow={cursors.v1} tabindex="-1" onpointerdown={(e) => startCursorDrag(e, 'v1')} onpointermove={moveCursorDrag} onpointerup={endCursorDrag} onpointercancel={endCursorDrag} style="position:absolute;left:0;right:0;top:{voltToY(cursors.v1, display.cursorChannel) - 5}px;height:10px;cursor:ns-resize;touch-action:none"></div>
-        <div class="mono" data-help="cursors" role="slider" aria-label={tr('cursorLabel', { name: 'V2' })} aria-valuenow={cursors.v2} tabindex="-1" onpointerdown={(e) => startCursorDrag(e, 'v2')} onpointermove={moveCursorDrag} onpointerup={endCursorDrag} onpointercancel={endCursorDrag} style="position:absolute;left:0;right:0;top:{voltToY(cursors.v2, display.cursorChannel) - 5}px;height:10px;cursor:ns-resize;touch-action:none"></div>
+        <div class="mono" data-help="cursors" role="slider" aria-label={tr('cursorLabel', { name: 'V1' })} aria-valuenow={cursors.v1} tabindex="-1" onpointerdown={(e) => startCursorDrag(e, 'v1')} onpointermove={moveCursorDrag} onpointerup={endCursorDrag} onpointercancel={endCursorDrag} style="position:absolute;left:0;right:0;top:{voltToY(cursors.v1, display.cursorChannel) - CURSOR_HIT / 2}px;height:{CURSOR_HIT}px;cursor:ns-resize;touch-action:none"></div>
+        <div class="mono" data-help="cursors" role="slider" aria-label={tr('cursorLabel', { name: 'V2' })} aria-valuenow={cursors.v2} tabindex="-1" onpointerdown={(e) => startCursorDrag(e, 'v2')} onpointermove={moveCursorDrag} onpointerup={endCursorDrag} onpointercancel={endCursorDrag} style="position:absolute;left:0;right:0;top:{voltToY(cursors.v2, display.cursorChannel) - CURSOR_HIT / 2}px;height:{CURSOR_HIT}px;cursor:ns-resize;touch-action:none"></div>
       {/if}
       {#if readout.length > 0}
         <div style="position:absolute;left:12px;top:14px;min-width:150px">
@@ -421,7 +476,9 @@
         </div>
       {/if}
 
-      <div style="position:absolute;left:36px;bottom:10px;font-size:12px;color:#7f8996">{display.cursors === 'off' ? tr('dragHint') : tr('dragHintCursors')}</div>
+      {#if hint}
+        <div style="position:absolute;left:36px;bottom:10px;font-size:12px;color:#7f8996;pointer-events:none">{hint}</div>
+      {/if}
     {:else}
       <div style="position:absolute;left:0;top:0;right:0;bottom:0;background:#06080af2;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;text-align:center;padding:24px">
         <div style="font-size:18px;font-weight:600">{tr('waitingData')}</div>

@@ -32,7 +32,8 @@ export interface Status {
   /** Collegamento remoto; null se la sorgente non è remota. */
   remote: RemoteStatus | null
   /** Scaricamento di una registrazione remota in corso o l'ultimo; null se non ce ne sono. */
-  download: { name: string; done: number; total: number; error: string | null } | null
+  /** `attempt` da 1: dopo una connessione caduta lo scaricamento riprende, fino a 10 tentativi. */
+  download: { name: string; done: number; total: number; attempt: number; error: string | null } | null
 }
 
 /** Stato del collegamento remoto, dal backend. */

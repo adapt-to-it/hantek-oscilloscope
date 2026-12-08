@@ -5,6 +5,11 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[lib]
+# Su Android l'app carica la libreria (cdylib); il nome diverso dal binario evita conflitti su Windows.
+name = "h6022_app_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
 [[bin]]
 name = "h6022-app"
 path = "src/main.rs"
@@ -27,3 +32,6 @@ tokio-tungstenite.workspace = true
 reqwest.workspace = true
 sha2.workspace = true
 futures-util.workspace = true
+
+[target.'cfg(target_os = "android")'.dependencies]
+libc = "0.2"
