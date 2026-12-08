@@ -233,7 +233,7 @@ impl<'a> Frame<'a> {
         let text = if ok {
             format!("0x{rx16:04X}")
         } else {
-            format!("0x{rx16:04X} atteso 0x{calc:04X}")
+            format!("0x{rx16:04X} expected 0x{calc:04X}")
         };
         let mut a = self.ann(cs, ce, "crc", text).with_value(rx);
         if !ok {

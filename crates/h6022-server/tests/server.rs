@@ -144,7 +144,11 @@ mod proxy {
 
     async fn connect(addr: SocketAddr) -> rmcp::service::RunningService<rmcp::RoleClient, ()> {
         let (a, b) = tokio::io::duplex(1 << 16);
-        let proxy = Proxy::new(ProxyConfig { addr, spawn: None });
+        let proxy = Proxy::new(ProxyConfig {
+            addr,
+            spawn: None,
+            token: None,
+        });
         tokio::spawn(async move {
             if let Ok(running) = proxy.serve(a).await {
                 let _ = running.waiting().await;
@@ -176,7 +180,7 @@ mod proxy {
                 .unwrap();
             assert_eq!(down.is_error, Some(true));
             let text = serde_json::to_string(&down).unwrap();
-            assert!(text.contains("avviare l'app"), "risposta: {text}");
+            assert!(text.contains("start the app"), "risposta: {text}");
 
             let engine =
                 Engine::start(Box::new(SimulatedSource::bench_default()), config()).unwrap();

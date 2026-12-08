@@ -618,19 +618,19 @@ fn state_for(mode: TriggerMode, paused: bool, single_done: bool) -> RunState {
 fn validate(config: &EngineConfig) -> CoreResult<()> {
     if !(RECORD_LENGTH_MIN..=RECORD_LENGTH_MAX).contains(&config.record_length) {
         return Err(CoreError::InvalidConfig(format!(
-            "record_length {} fuori da {RECORD_LENGTH_MIN}..={RECORD_LENGTH_MAX}",
+            "record_length {} outside {RECORD_LENGTH_MIN}..={RECORD_LENGTH_MAX}",
             config.record_length
         )));
     }
     if !(0.0..=1.0).contains(&config.pretrigger) {
         return Err(CoreError::InvalidConfig(format!(
-            "pretrigger {} fuori da 0..=1",
+            "pretrigger {} outside 0..=1",
             config.pretrigger
         )));
     }
     if !config.probe.iter().all(|&p| p > 0.0 && p.is_finite()) {
         return Err(CoreError::InvalidConfig(format!(
-            "attenuazione sonda non valida: {:?}",
+            "invalid probe attenuation: {:?}",
             config.probe
         )));
     }

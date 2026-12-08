@@ -55,7 +55,7 @@ pub fn decode(scl: &LogicTrace, sda: &LogicTrace) -> Vec<Annotation> {
             } else {
                 let text = match st {
                     St::Idle => "start",
-                    St::Bits { .. } => "start ripetuto",
+                    St::Bits { .. } => "repeated start",
                 };
                 out.push(Annotation::new(t, t, "start", text));
                 st = St::Bits {
@@ -253,7 +253,7 @@ mod tests {
                 "start", "address", "ack", "data", "ack", "start", "address", "nack", "stop"
             ]
         );
-        assert_eq!(anns[5].text, "start ripetuto");
+        assert_eq!(anns[5].text, "repeated start");
         assert_eq!(anns[6].text, "0x50 R");
     }
 

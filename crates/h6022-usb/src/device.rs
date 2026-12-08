@@ -199,7 +199,7 @@ impl<T: Transport> Hantek6022<T> {
                 fault,
             })),
             _ => Err(Error::Protocol(format!(
-                "risposta INFO di {} byte",
+                "INFO response of {} bytes",
                 data.len()
             ))),
         }
@@ -218,7 +218,7 @@ impl<T: Transport> Hantek6022<T> {
         match data[..] {
             [lo, hi] => Ok(Some(u16::from_le_bytes([lo, hi]))),
             _ => Err(Error::Protocol(format!(
-                "risposta OVERFLOWS di {} byte",
+                "OVERFLOWS response of {} bytes",
                 data.len()
             ))),
         }
@@ -235,7 +235,7 @@ impl<T: Transport> Hantek6022<T> {
     pub fn set_sample_rate(&mut self, rate: SampleRate) -> Result<()> {
         if SampleRate::from_id(rate.0).is_none() {
             return Err(Error::InvalidArgument(format!(
-                "frequenza di campionamento sconosciuta: id {}",
+                "unknown sample rate: id {}",
                 rate.0
             )));
         }
@@ -275,7 +275,7 @@ impl<T: Transport> Hantek6022<T> {
     /// Frequenza dell'onda quadra di calibrazione sul connettore della sonda, 32 Hz – 100 kHz.
     pub fn set_calibration_frequency(&mut self, hz: u32) -> Result<()> {
         let code = calibration_code(hz).ok_or_else(|| {
-            Error::InvalidArgument(format!("frequenza di calibrazione non supportata: {hz} Hz"))
+            Error::InvalidArgument(format!("unsupported calibration frequency: {hz} Hz"))
         })?;
         self.transport.control_out(req::CAL_FREQ, 0, 0, &[code])
     }

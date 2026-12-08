@@ -74,7 +74,7 @@ pub fn stats(trace: &LogicTrace) -> Option<PwmStats> {
 }
 
 /// Servo RC: periodo 2,5..30 ms e impulso 0,5..2,5 ms. Annotazioni "data" per impulso con testo
-/// "1,50 ms (90°)" (angolo = (impulso - 1 ms) * 180°, limitato a 0..180), value = microsecondi;
+/// "1.50 ms (90°)" (angolo = (impulso - 1 ms) * 180°, limitato a 0..180), value = microsecondi;
 /// "error" per impulsi fuori intervallo.
 pub fn decode_servo(trace: &LogicTrace) -> Vec<Annotation> {
     cycles(trace)
@@ -85,23 +85,23 @@ pub fn decode_servo(trace: &LogicTrace) -> Vec<Annotation> {
             let end = c.start_s + c.high_s;
             if (0.0005..=0.0025).contains(&c.high_s) {
                 let angle = ((ms - 1.0) * 180.0).clamp(0.0, 180.0);
-                let text = format!("{ms:.2} ms ({angle:.0}°)").replace('.', ",");
+                let text = format!("{ms:.2} ms ({angle:.0}°)");
                 Annotation::new(c.start_s, end, "data", text)
                     .with_value((c.high_s * 1e6).round() as u64)
             } else {
-                let text = format!("{ms:.2} ms fuori intervallo").replace('.', ",");
+                let text = format!("{ms:.2} ms out of range");
                 Annotation::new(c.start_s, end, "error", text).as_error()
             }
         })
         .collect()
 }
 
-/// Annotazioni "data" per ciclo con testo "duty 50,0 %", value = duty in permille.
+/// Annotazioni "data" per ciclo con testo "duty 50.0 %", value = duty in permille.
 pub fn annotate(trace: &LogicTrace) -> Vec<Annotation> {
     cycles(trace)
         .into_iter()
         .map(|c| {
-            let text = format!("duty {:.1} %", c.duty * 100.0).replace('.', ",");
+            let text = format!("duty {:.1} %", c.duty * 100.0);
             Annotation::new(c.start_s, c.start_s + c.period_s, "data", text)
                 .with_value((c.duty * 1000.0).round() as u64)
         })
@@ -140,7 +140,7 @@ mod tests {
         assert!((s.frequency_hz - 1000.0).abs() < 1.0);
         let a = annotate(&t);
         assert_eq!(a.len(), 9);
-        assert_eq!(a[0].text, "duty 25,0 %");
+        assert_eq!(a[0].text, "duty 25.0 %");
     }
 
     #[test]
@@ -150,7 +150,7 @@ mod tests {
             .collect();
         let a = decode_servo(&trace(&segs));
         assert_eq!(a.len(), 4);
-        assert_eq!(a[0].text, "1,50 ms (90°)");
+        assert_eq!(a[0].text, "1.50 ms (90°)");
         assert_eq!(a[0].value, Some(1500));
         assert!(!a[0].error);
     }

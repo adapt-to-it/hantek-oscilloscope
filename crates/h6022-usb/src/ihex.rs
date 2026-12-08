@@ -42,10 +42,10 @@ pub fn parse(text: &str) -> Result<Vec<HexRecord>> {
 fn decode(line: &str) -> std::result::Result<Decoded, String> {
     let body = line
         .strip_prefix(':')
-        .ok_or("manca il carattere ':' iniziale")?;
+        .ok_or("missing leading ':' character")?;
     // Controllo prima dell'affettamento: solo cifre esadecimali ASCII, in coppie.
     if body.len() % 2 != 0 || !body.bytes().all(|b| b.is_ascii_hexdigit()) {
-        return Err("cifre esadecimali non valide o numero dispari".to_string());
+        return Err("invalid hex digits or odd number of digits".to_string());
     }
     let bytes: Vec<u8> = (0..body.len())
         .step_by(2)
@@ -54,15 +54,15 @@ fn decode(line: &str) -> std::result::Result<Decoded, String> {
         .map_err(|e| e.to_string())?;
 
     if bytes.len() < 5 {
-        return Err("record troppo corto".to_string());
+        return Err("record too short".to_string());
     }
     let len = usize::from(bytes[0]);
     if bytes.len() != len + 5 {
-        return Err("lunghezza dichiarata incoerente con i dati".to_string());
+        return Err("declared length does not match the data".to_string());
     }
     // La somma di tutti i byte, checksum incluso, deve essere 0 modulo 256.
     if bytes.iter().fold(0u8, |acc, b| acc.wrapping_add(*b)) != 0 {
-        return Err("checksum errato".to_string());
+        return Err("wrong checksum".to_string());
     }
 
     let address = u16::from_be_bytes([bytes[1], bytes[2]]);
@@ -72,7 +72,7 @@ fn decode(line: &str) -> std::result::Result<Decoded, String> {
             data: bytes[4..4 + len].to_vec(),
         })),
         0x01 => Ok(Decoded::Eof),
-        kind => Err(format!("tipo di record {kind:02X} non supportato")),
+        kind => Err(format!("unsupported record type {kind:02X}")),
     }
 }
 

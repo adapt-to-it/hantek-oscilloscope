@@ -1,17 +1,17 @@
 /// Errori del driver.
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
-    #[error("errore USB: {0}")]
+    #[error("USB error: {0}")]
     Usb(String),
-    #[error("timeout USB")]
+    #[error("USB timeout")]
     Timeout,
-    #[error("nessun Hantek 6022BE o 6022BL trovato")]
+    #[error("no Hantek 6022BE or 6022BL found")]
     NotFound,
-    #[error("file Intel HEX non valido alla riga {line}: {reason}")]
+    #[error("invalid Intel HEX file at line {line}: {reason}")]
     InvalidHex { line: usize, reason: String },
-    #[error("argomento non valido: {0}")]
+    #[error("invalid argument: {0}")]
     InvalidArgument(String),
-    #[error("risposta inattesa dal dispositivo: {0}")]
+    #[error("unexpected response from the device: {0}")]
     Protocol(String),
 }
 

@@ -214,6 +214,8 @@ export interface DecodeView {
   annotations: AnnotationView[]
   truncated: boolean
   summary: string
+  byte_count: number
+  error_count: number
 }
 /** Stato del pannello Decoder. `params` va al backend solo se `enabled`. */
 export interface DecoderSettings {
@@ -273,7 +275,10 @@ export interface ClassificationView {
   /** dc, noise, analog, clock, pwm, serial, burst, other. */
   class: string
   confidence: number
+  /** Frase in inglese; l'interfaccia la riscrive da `code` e `params`. */
   summary: string
+  code: string
+  params: Record<string, number>
   baud_estimate: number | null
   suggested_decoders: string[]
 }

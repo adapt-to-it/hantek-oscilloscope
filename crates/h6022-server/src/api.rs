@@ -35,7 +35,7 @@ pub enum LogicOpName {
     Or,
 }
 
-/// Condizione di un canale nel trigger logico: un fronte, un livello rispetto alla soglia o nessuna.
+/// Condition of one channel in the logic trigger: an edge, a level relative to the threshold, or none.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum CondName {
@@ -47,8 +47,8 @@ pub enum CondName {
     Ignore,
 }
 
-/// Trigger logico: una condizione per canale combinate con `op`.
-/// Il canale sorgente usa `trigger_level_v`, l'altro `other_level_v`.
+/// Logic trigger: one condition per channel, combined with `op`.
+/// The source channel uses `trigger_level_v`, the other one `other_level_v`.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct LogicTrigger {
     pub op: LogicOpName,
@@ -57,8 +57,8 @@ pub struct LogicTrigger {
     pub other_level_v: f32,
 }
 
-/// Trigger A → B: fronte A sul canale sorgente a `trigger_level_v`, poi il primo fronte B
-/// sull'altro canale a `other_level_v` che arriva almeno `delay_s` secondi dopo A.
+/// A → B trigger: edge A on the source channel at `trigger_level_v`, then the first edge B
+/// on the other channel at `other_level_v` that arrives at least `delay_s` seconds after A.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct SequenceTrigger {
     pub slope_a: SlopeName,
@@ -85,86 +85,86 @@ pub enum FormatName {
     Wav,
 }
 
-/// Configurazione completa del motore, come la vede un client.
+/// Full engine configuration, as a client sees it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct ConfigView {
-    /// Frequenza di campionamento effettiva.
+    /// Actual sample rate.
     pub sample_rate_hz: f64,
-    /// 1 o 2 canali acquisiti.
+    /// 1 or 2 acquired channels.
     pub channels: u8,
-    /// Portata per canale: 5, 2.5, 1 o 0.5 (±V).
+    /// Range per channel: 5, 2.5, 1 or 0.5 (±V).
     pub range_v: [f32; 2],
     pub coupling: [CouplingName; 2],
-    /// Attenuazione della sonda: 1 o 10.
+    /// Probe attenuation: 1 or 10.
     pub probe: [f32; 2],
     pub mode: ModeName,
-    /// Campioni per canale in ogni frame.
+    /// Samples per channel in each frame.
     pub record_length: usize,
-    /// Frazione 0..1 del frame prima del trigger.
+    /// Fraction 0..1 of the frame before the trigger.
     pub pretrigger: f32,
     pub trigger_source: u8,
-    /// "edge", "pulse_width", "runt", "window", "timeout", "pattern", "logic" o "sequence".
+    /// "edge", "pulse_width", "runt", "window", "timeout", "pattern", "logic" or "sequence".
     pub trigger_kind: String,
-    /// Solo per i trigger "edge" e "timeout".
+    /// Only for the "edge" and "timeout" triggers.
     pub trigger_slope: Option<SlopeName>,
-    /// Solo per il trigger "logic".
+    /// Only for the "logic" trigger.
     pub trigger_logic: Option<LogicTrigger>,
-    /// Solo per il trigger "sequence".
+    /// Only for the "sequence" trigger.
     pub trigger_sequence: Option<SequenceTrigger>,
     pub trigger_level_v: f32,
     pub trigger_hysteresis_v: f32,
     pub trigger_holdoff_s: f64,
-    /// Presente sopra i 45 MB/s: il flusso arriva a segmenti e un record più lungo di un
-    /// segmento non produce frame.
+    /// Present above 45 MB/s: the stream arrives in segments and a record longer than one
+    /// segment produces no frames.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub warning: Option<String>,
 }
 
-/// Modifica parziale: i campi assenti restano invariati.
+/// Partial change: omitted fields stay unchanged.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct ConfigPatch {
-    /// Frequenza desiderata; il dispositivo usa la più vicina disponibile.
+    /// Desired rate; the device uses the closest available one.
     pub sample_rate_hz: Option<f64>,
-    /// 1 o 2.
+    /// 1 or 2.
     pub channels: Option<u8>,
-    /// Portata del canale 1 in volt: 5, 2.5, 1 o 0.5.
+    /// Range of channel 1 in volts: 5, 2.5, 1 or 0.5.
     pub range1_v: Option<f32>,
-    /// Portata del canale 2 in volt: 5, 2.5, 1 o 0.5.
+    /// Range of channel 2 in volts: 5, 2.5, 1 or 0.5.
     pub range2_v: Option<f32>,
-    /// Accoppiamento del canale 1.
+    /// Coupling of channel 1.
     pub coupling1: Option<CouplingName>,
-    /// Accoppiamento del canale 2.
+    /// Coupling of channel 2.
     pub coupling2: Option<CouplingName>,
-    /// Attenuazione della sonda sul canale 1: 1 o 10.
+    /// Probe attenuation on channel 1: 1 or 10.
     pub probe1: Option<f32>,
-    /// Attenuazione della sonda sul canale 2: 1 o 10.
+    /// Probe attenuation on channel 2: 1 or 10.
     pub probe2: Option<f32>,
-    /// auto: frame anche senza trigger; normal: solo frame con trigger; single: un frame con
-    /// trigger, poi stop; roll: nessun trigger, scorrimento continuo.
+    /// auto: frames even without a trigger; normal: only triggered frames; single: one frame with
+    /// trigger, then stop; roll: no trigger, continuous scrolling.
     pub mode: Option<ModeName>,
-    /// Campioni per canale in ogni frame, da 16 a 16777216. Finestra = campioni / frequenza.
+    /// Samples per channel in each frame, from 16 to 16777216. Window = samples / rate.
     pub record_length: Option<usize>,
-    /// Frazione del frame prima del punto di trigger, da 0 a 1.
+    /// Fraction of the frame before the trigger point, from 0 to 1.
     pub pretrigger: Option<f32>,
-    /// 1 o 2.
+    /// 1 or 2.
     pub trigger_source: Option<u8>,
-    /// Imposta un trigger a fronte con questa pendenza.
-    /// `trigger_slope`, `trigger_logic` e `trigger_sequence` si escludono a vicenda.
+    /// Sets an edge trigger with this slope.
+    /// `trigger_slope`, `trigger_logic` and `trigger_sequence` are mutually exclusive.
     pub trigger_slope: Option<SlopeName>,
-    /// Imposta un trigger logico. Richiede due canali. Oggetto JSON, per esempio
-    /// {"op":"and","ch1":"rising","ch2":"high","other_level_v":1.5}: op and o or; ch1 e ch2
-    /// rising, falling, either, high, low o ignore. Il canale sorgente usa `trigger_level_v`,
-    /// l'altro `other_level_v`.
+    /// Sets a logic trigger. Needs two channels. JSON object, for example
+    /// {"op":"and","ch1":"rising","ch2":"high","other_level_v":1.5}: op and or or; ch1 and ch2
+    /// rising, falling, either, high, low or ignore. The source channel uses `trigger_level_v`,
+    /// the other one `other_level_v`.
     pub trigger_logic: Option<LogicTrigger>,
-    /// Imposta un trigger A → B. Richiede due canali. Oggetto JSON, per esempio
-    /// {"slope_a":"rising","slope_b":"falling","other_level_v":1.5,"delay_s":0.001}: fronte A
-    /// sul canale sorgente, poi il primo fronte B sull'altro canale almeno `delay_s` dopo.
+    /// Sets an A → B trigger. Needs two channels. JSON object, for example
+    /// {"slope_a":"rising","slope_b":"falling","other_level_v":1.5,"delay_s":0.001}: edge A
+    /// on the source channel, then the first edge B on the other channel at least `delay_s` later.
     pub trigger_sequence: Option<SequenceTrigger>,
-    /// Soglia del trigger in volt, sul canale sorgente.
+    /// Trigger threshold in volts, on the source channel.
     pub trigger_level_v: Option<f32>,
-    /// Isteresi in volt attorno alla soglia, contro i falsi trigger del rumore.
+    /// Hysteresis in volts around the threshold, against false triggers from noise.
     pub trigger_hysteresis_v: Option<f32>,
-    /// Tempo minimo tra due trigger, in secondi.
+    /// Minimum time between two triggers, in seconds.
     pub trigger_holdoff_s: Option<f64>,
 }
 
@@ -179,46 +179,46 @@ pub struct RecordingView {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct StatusView {
-    /// "hardware" o "simulator".
+    /// "hardware" or "simulator".
     pub source: String,
-    /// "running", "armed" o "stopped".
+    /// "running", "armed" or "stopped".
     pub state: String,
     pub frames: u64,
     pub triggers: u64,
     pub samples: u64,
     pub sample_rate_measured_hz: f64,
-    /// Interruzioni del flusso dall'avvio.
+    /// Stream interruptions since the start.
     pub segments: u64,
-    /// Campioni dell'ultimo segmento continuo; 0 se il flusso non si è interrotto.
+    /// Samples of the last continuous segment; 0 if the stream was never interrupted.
     pub last_segment_samples: u64,
-    /// Trigger scartati perché il record attraversava un'interruzione.
+    /// Triggers discarded because the record spanned an interruption.
     pub triggers_cut: u64,
-    /// Presente quando i segmenti sono più corti del record: il motore non pubblica frame.
+    /// Present when the segments are shorter than the record: the engine publishes no frames.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub warning: Option<String>,
     pub config: ConfigView,
     pub recording: Option<RecordingView>,
-    /// Per esempio "ws://127.0.0.1:6022/ws". Messaggi in volt f32 (`H6022WS1`); con
-    /// `?format=u8` codici ADC a 8 bit più la scala per canale (`H6022WS2`), un quarto dei
-    /// byte con gli stessi volt dopo la decodifica. `?max_fps=` limita i frame al secondo.
+    /// For example "ws://127.0.0.1:6022/ws". Messages in f32 volts (`H6022WS1`); with
+    /// `?format=u8` 8-bit ADC codes plus the scale per channel (`H6022WS2`), a quarter of the
+    /// bytes with the same volts after decoding. `?max_fps=` limits frames per second.
     pub websocket_url: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct CaptureParams {
-    /// Attesa massima del trigger. Predefinito 5 s, massimo 60 s.
+    /// Maximum wait for the trigger. Default 5 s, maximum 60 s.
     pub timeout_s: Option<f64>,
-    /// Punti min/max per canale nella risposta. Predefinito 500, massimo 5000.
+    /// Min/max points per channel in the response. Default 500, maximum 5000.
     pub points: Option<usize>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct SnapshotParams {
-    /// Punti min/max per canale. Predefinito 500, massimo 5000.
+    /// Min/max points per channel. Default 500, maximum 5000.
     pub points: Option<usize>,
 }
 
-/// Una traccia ridotta a `points` coppie min/max su intervalli di tempo uguali.
+/// A trace reduced to `points` min/max pairs over equal time intervals.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct TraceView {
     pub channel: u8,
@@ -232,7 +232,7 @@ pub struct FrameView {
     pub triggered: bool,
     pub sample_rate_hz: f64,
     pub record_length: usize,
-    /// Tempo del primo e dell'ultimo campione rispetto al trigger.
+    /// Time of the first and last sample relative to the trigger.
     pub t_start_s: f64,
     pub t_end_s: f64,
     pub points: usize,
@@ -241,9 +241,9 @@ pub struct FrameView {
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct MeasureParams {
-    /// Frame da mediare. Predefinito 1, massimo 50.
+    /// Frames to average. Default 1, maximum 50.
     pub frames: Option<u32>,
-    /// Attesa massima per tutti i frame. Predefinito 5 s, massimo 60 s.
+    /// Maximum wait for all frames. Default 5 s, maximum 60 s.
     pub timeout_s: Option<f64>,
 }
 
@@ -261,7 +261,7 @@ pub struct ChannelMeasures {
     pub vamp: f32,
     pub frequency_hz: Option<f64>,
     pub period_s: Option<f64>,
-    /// Percentuale 0..100.
+    /// Percent 0..100.
     pub duty_pct: Option<f64>,
     pub pulse_width_pos_s: Option<f64>,
     pub pulse_width_neg_s: Option<f64>,
@@ -275,18 +275,18 @@ pub struct ChannelMeasures {
 pub struct MeasureView {
     pub frames: u32,
     pub channels: Vec<ChannelMeasures>,
-    /// Sfasamento di CH2 rispetto a CH1, positivo se CH2 è in ritardo.
+    /// Phase offset of CH2 relative to CH1, positive if CH2 lags.
     pub phase_deg: Option<f64>,
     pub delay_s: Option<f64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct SpectrumParams {
-    /// 1 o 2.
+    /// 1 or 2.
     pub channel: u8,
-    /// Predefinita flat_top.
+    /// Default flat_top.
     pub window: Option<WindowName>,
-    /// Numero di picchi. Predefinito 10, massimo 50.
+    /// Number of peaks. Default 10, maximum 50.
     pub peaks: Option<usize>,
 }
 
@@ -301,22 +301,22 @@ pub struct PeakView {
 pub struct SpectrumView {
     pub channel: u8,
     pub window: WindowName,
-    /// Larghezza di un bin.
+    /// Width of one bin.
     pub bin_hz: f64,
     pub peaks: Vec<PeakView>,
-    /// Distorsione armonica rispetto al picco più alto.
+    /// Harmonic distortion relative to the highest peak.
     pub thd_pct: Option<f64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct RecordParams {
-    /// Percorso assoluto, oppure relativo alla cartella ~/h6022-recordings.
+    /// Absolute path, or relative to the ~/h6022-recordings folder.
     pub path: String,
-    /// Predefinito dall'estensione del percorso.
+    /// Default from the path extension.
     pub format: Option<FormatName>,
-    /// Si ferma da sola dopo questo numero di frame.
+    /// Stops by itself after this many frames.
     pub max_frames: Option<u64>,
-    /// Si ferma da sola dopo questi secondi.
+    /// Stops by itself after this many seconds.
     pub max_seconds: Option<f64>,
 }
 
@@ -332,20 +332,20 @@ pub struct RecordSummaryView {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct AnalyzeParams {
-    /// 1 o 2.
+    /// 1 or 2.
     pub channel: u8,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum SignalKind {
-    /// Livello costante.
+    /// Constant level.
     Dc,
-    /// Solo rumore, nessun fronte.
+    /// Noise only, no edges.
     Noise,
-    /// Onda quadra con duty tra 45 e 55 %.
+    /// Square wave with duty between 45 and 55 %.
     Square,
-    /// Onda rettangolare con altro duty.
+    /// Rectangular wave with another duty.
     Pwm,
     Sine,
     Other,
@@ -355,11 +355,11 @@ pub enum SignalKind {
 pub struct AnalysisView {
     pub channel: u8,
     pub kind: SignalKind,
-    /// Una frase in italiano, per esempio "Onda quadra 1,00 kHz, 0–3,15 V, duty 50 %".
+    /// A sentence in English, for example "Square wave 1.00 kHz, 0.00–3.15 V, duty 50 %".
     pub summary: String,
-    /// Base dei tempi che mostra circa 3 periodi.
+    /// Timebase that shows about 3 periods.
     pub suggested_time_per_div_s: Option<f64>,
-    /// Portata più piccola che contiene il segnale.
+    /// Smallest range that contains the signal.
     pub suggested_range_v: f32,
     pub measures: ChannelMeasures,
     pub thd_pct: Option<f64>,

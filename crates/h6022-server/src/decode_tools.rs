@@ -8,7 +8,9 @@ use h6022_core::Frame;
 use h6022_decode::can::CanConfig;
 use h6022_decode::classify::{SignalClass, classify, segment};
 use h6022_decode::export::{write_sigrok, write_vcd};
-use h6022_decode::protocol::{Protocol, decode as run_decode, summary as protocol_summary};
+use h6022_decode::protocol::{
+    Protocol, data_bytes, decode as run_decode, error_count, summary as protocol_summary,
+};
 use h6022_decode::search::find;
 use h6022_decode::uart::{Parity, UartConfig};
 use h6022_decode::{Annotation, LogicTrace, digitize};
@@ -27,7 +29,7 @@ use crate::tools::{H6022Mcp, channel, confined, internal, invalid, offload, wave
 #[tool_router(router = decode_router, vis = "pub(crate)")]
 impl H6022Mcp {
     #[tool(
-        description = "Decodifica un protocollo sull'ultimo frame e restituisce le annotazioni con il riepilogo."
+        description = "Decodes a protocol on the latest frame and returns the annotations with a summary."
     )]
     pub async fn decode(
         &self,
@@ -40,7 +42,7 @@ impl H6022Mcp {
     }
 
     #[tool(
-        description = "Classifica il segnale di un canale sull'ultimo frame e suggerisce i decoder adatti."
+        description = "Classifies the signal of a channel on the latest frame and suggests suitable decoders."
     )]
     pub async fn classify_signal(
         &self,
@@ -54,7 +56,7 @@ impl H6022Mcp {
     }
 
     #[tool(
-        description = "Trova i pacchetti di un canale sull'ultimo frame, separati da pause di linea costante."
+        description = "Finds the packets of a channel on the latest frame, separated by pauses at a constant line level."
     )]
     pub async fn find_packets(
         &self,
@@ -63,7 +65,7 @@ impl H6022Mcp {
         let p = params.0;
         let ch = channel(p.channel)?;
         if p.min_gap_s.is_some_and(|g| !(g.is_finite() && g > 0.0)) {
-            return Err(invalid("min_gap_s deve essere positivo"));
+            return Err(invalid("min_gap_s must be positive"));
         }
         let frame = self.latest()?;
         offload(move || {
@@ -84,7 +86,7 @@ impl H6022Mcp {
     }
 
     #[tool(
-        description = "Cerca un tratto del canale sull'ultimo frame e restituisce le posizioni dove ricorre."
+        description = "Searches the latest frame for a stretch of the channel and returns the positions where it recurs."
     )]
     pub async fn find_pattern(
         &self,
@@ -94,11 +96,11 @@ impl H6022Mcp {
         let ch = channel(p.channel)?;
         let min_score = p.min_score.unwrap_or(0.8);
         if !(-1.0..=1.0).contains(&min_score) {
-            return Err(invalid("min_score deve essere tra -1 e 1"));
+            return Err(invalid("min_score must be between -1 and 1"));
         }
         let max_matches = p.max_matches.unwrap_or(20);
         if !(1..=200).contains(&max_matches) {
-            return Err(invalid("max_matches deve essere tra 1 e 200"));
+            return Err(invalid("max_matches must be between 1 and 200"));
         }
         let frame = self.latest()?;
         offload(move || {
@@ -118,7 +120,7 @@ impl H6022Mcp {
     }
 
     #[tool(
-        description = "Esporta i canali attivi digitalizzati in un file vcd o sigrok sr; nel vcd entrano anche le annotazioni."
+        description = "Exports the active channels, digitized, to a vcd or sigrok sr file; a vcd also includes the annotations."
     )]
     pub async fn export_logic(
         &self,
@@ -140,6 +142,12 @@ pub fn classification_view(wave: &Waveform) -> ClassificationView {
         class: class_name(&c.class).to_string(),
         confidence: c.confidence,
         summary: c.summary,
+        code: c.code.to_string(),
+        params: c
+            .params
+            .into_iter()
+            .map(|(k, v)| (k.to_string(), v))
+            .collect(),
         baud_estimate: c.baud_estimate,
         suggested_decoders: c
             .suggested_decoders
@@ -188,7 +196,7 @@ pub fn export_view(
 fn annotations_of(value: Option<usize>) -> Result<usize, ErrorData> {
     let n = value.unwrap_or(200);
     if !(1..=5000).contains(&n) {
-        return Err(invalid("max_annotations deve essere tra 1 e 5000"));
+        return Err(invalid("max_annotations must be between 1 and 5000"));
     }
     Ok(n)
 }
@@ -197,13 +205,13 @@ fn positive(value: f64, name: &str) -> Result<f64, ErrorData> {
     if value.is_finite() && value > 0.0 {
         Ok(value)
     } else {
-        Err(invalid(format!("{name} deve essere positivo")))
+        Err(invalid(format!("{name} must be positive")))
     }
 }
 
 fn threshold_of(value: Option<f32>) -> Result<Option<f32>, ErrorData> {
     match value {
-        Some(v) if !v.is_finite() => Err(invalid("threshold_v deve essere un numero finito")),
+        Some(v) if !v.is_finite() => Err(invalid("threshold_v must be a finite number")),
         other => Ok(other),
     }
 }
@@ -222,11 +230,11 @@ fn protocol_of(p: &DecodeParams) -> Result<Protocol, ErrorData> {
         "uart" => {
             let data_bits = p.data_bits.unwrap_or(8);
             if !(5..=9).contains(&data_bits) {
-                return Err(invalid("data_bits deve essere tra 5 e 9"));
+                return Err(invalid("data_bits must be between 5 and 9"));
             }
             let stop_bits = p.stop_bits.unwrap_or(1.0);
             if ![1.0, 1.5, 2.0].contains(&stop_bits) {
-                return Err(invalid("stop_bits deve essere 1, 1.5 o 2"));
+                return Err(invalid("stop_bits must be 1, 1.5 or 2"));
             }
             Protocol::Uart(UartConfig {
                 baud: p.baud.map(|b| positive(b, "baud")).transpose()?,
@@ -241,7 +249,7 @@ fn protocol_of(p: &DecodeParams) -> Result<Protocol, ErrorData> {
         "can" => {
             let bitrate = p
                 .bitrate
-                .ok_or_else(|| invalid("bitrate obbligatorio per can"))?;
+                .ok_or_else(|| invalid("bitrate is required for can"))?;
             Protocol::Can(CanConfig {
                 bitrate: positive(bitrate, "bitrate")?,
                 inverted: p.inverted.unwrap_or(false),
@@ -259,7 +267,7 @@ fn protocol_of(p: &DecodeParams) -> Result<Protocol, ErrorData> {
         "servo" => Protocol::Servo,
         "ir_nec" => Protocol::IrNec,
         "ir_rc5" => Protocol::IrRc5,
-        other => return Err(invalid(format!("protocollo sconosciuto: {other}"))),
+        other => return Err(invalid(format!("unknown protocol: {other}"))),
     })
 }
 
@@ -269,6 +277,8 @@ pub fn decode_view(frame: &Frame, p: DecodeParams) -> Result<DecodeView, ErrorDa
     let limit = annotations_of(p.max_annotations)?;
     let all = decode_frame(frame, &p)?;
     let summary = protocol_summary(&all);
+    let byte_count = data_bytes(&all).len();
+    let error_count = error_count(&all);
     let truncated = all.len() > limit;
     let annotations = all.iter().take(limit).map(annotation_view).collect();
     Ok(DecodeView {
@@ -277,6 +287,8 @@ pub fn decode_view(frame: &Frame, p: DecodeParams) -> Result<DecodeView, ErrorDa
         annotations,
         truncated,
         summary,
+        byte_count,
+        error_count,
     })
 }
 
@@ -325,7 +337,7 @@ fn template_of(wave: &Waveform, start_s: f64, end_s: f64) -> Result<Waveform, Er
     let inside = start_s.is_finite() && end_s.is_finite() && start_s >= wave.t0 && end_s <= last_s;
     if !inside || start_s >= end_s {
         return Err(invalid(
-            "tratto non valido: start_s deve precedere end_s e stare nel frame",
+            "invalid stretch: start_s must come before end_s and lie inside the frame",
         ));
     }
     let i0 = ((start_s - wave.t0) * wave.sample_rate).round() as usize;
@@ -341,7 +353,7 @@ fn template_of(wave: &Waveform, start_s: f64, end_s: f64) -> Result<Waveform, Er
 /// Senza estensione ne aggiunge una; con un'estensione diversa dal formato è errore.
 fn export_target(raw: &str, format: ExportFormatName) -> Result<PathBuf, ErrorData> {
     if raw.trim().is_empty() {
-        return Err(invalid("percorso vuoto"));
+        return Err(invalid("empty path"));
     }
     let ext = match format {
         ExportFormatName::Vcd => "vcd",
@@ -352,9 +364,7 @@ fn export_target(raw: &str, format: ExportFormatName) -> Result<PathBuf, ErrorDa
         None => path.set_extension(ext),
         Some(e) if e.eq_ignore_ascii_case(ext) => true,
         Some(_) => {
-            return Err(invalid(
-                "l'estensione del percorso non corrisponde al formato",
-            ));
+            return Err(invalid("the path extension does not match the format"));
         }
     };
     if !path.is_absolute() {
@@ -376,7 +386,7 @@ fn write_export(
         .create_new(true)
         .open(path)
         .map_err(|e| match e.kind() {
-            ErrorKind::AlreadyExists => invalid(format!("file esistente: {}", path.display())),
+            ErrorKind::AlreadyExists => invalid(format!("file already exists: {}", path.display())),
             _ => internal(format!("{}: {e}", path.display())),
         })?;
     let mut out = BufWriter::new(file);

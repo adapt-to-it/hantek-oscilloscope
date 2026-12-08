@@ -7,9 +7,9 @@ use h6022_usb::{AcquisitionConfig, Channel, CodeScale};
 pub enum CoreError {
     #[error(transparent)]
     Device(#[from] h6022_usb::Error),
-    #[error("motore fermo")]
+    #[error("engine stopped")]
     Stopped,
-    #[error("configurazione non valida: {0}")]
+    #[error("invalid configuration: {0}")]
     InvalidConfig(String),
 }
 

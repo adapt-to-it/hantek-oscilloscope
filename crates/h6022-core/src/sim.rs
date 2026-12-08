@@ -168,7 +168,7 @@ impl SampleSource for SimulatedSource {
     fn configure(&mut self, config: &AcquisitionConfig) -> CoreResult<()> {
         if config.sample_rate.hz() == 0 {
             return Err(CoreError::InvalidConfig(format!(
-                "frequenza di campionamento sconosciuta: id {}",
+                "unknown sample rate: id {}",
                 config.sample_rate.0
             )));
         }
@@ -180,7 +180,7 @@ impl SampleSource for SimulatedSource {
     fn read(&mut self, out: &mut Block) -> CoreResult<()> {
         let config = self
             .config
-            .ok_or_else(|| CoreError::InvalidConfig("read prima di configure".to_string()))?;
+            .ok_or_else(|| CoreError::InvalidConfig("read before configure".to_string()))?;
         if self.realtime {
             let hz = f64::from(config.sample_rate.hz());
             thread::sleep(Duration::from_secs_f64(self.block_len as f64 / hz));

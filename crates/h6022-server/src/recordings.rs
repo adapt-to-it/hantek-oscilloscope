@@ -160,17 +160,17 @@ fn unsatisfiable(len: u64) -> Response {
     (
         StatusCode::RANGE_NOT_SATISFIABLE,
         [(header::CONTENT_RANGE, format!("bytes */{len}"))],
-        "posizione oltre la fine della registrazione",
+        "position past the end of the recording",
     )
         .into_response()
 }
 
 fn bad_name() -> Response {
-    (StatusCode::BAD_REQUEST, "nome di file non valido").into_response()
+    (StatusCode::BAD_REQUEST, "invalid file name").into_response()
 }
 
 fn not_found() -> Response {
-    (StatusCode::NOT_FOUND, "registrazione non trovata").into_response()
+    (StatusCode::NOT_FOUND, "recording not found").into_response()
 }
 
 fn io_error(err: std::io::Error) -> Response {
@@ -179,7 +179,7 @@ fn io_error(err: std::io::Error) -> Response {
     }
     (
         StatusCode::INTERNAL_SERVER_ERROR,
-        format!("lettura della registrazione non riuscita: {err}"),
+        format!("reading the recording failed: {err}"),
     )
         .into_response()
 }

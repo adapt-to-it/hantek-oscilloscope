@@ -12,6 +12,27 @@ Changes in each release of Hantek Oscilloscope. The installers are on the
   prints the model. The Linux udev rule covers the 6022BL. Oscilloscope mode only: the logic
   analyzer is not supported.
 
+## 0.2.9
+
+### Added
+- `--host` and `--token` (or `H6022_HOST` and `H6022_TOKEN`) for `h6022 tool` and `h6022 mcp-proxy`,
+  and the same variables for `info` and `measure`, to drive an `h6022 serve --lan` on another
+  computer. `serve`, `bench`, `eeprom` and `measure --sim` ignore `H6022_HOST`. Part of #13.
+- `h6022 tool` accepts the MCP tool names as written by agents (`device_status`) as well as
+  `device-status`.
+
+### Changed
+- Everything the backend sends is in English: MCP tool descriptions and schema docs, server and
+  error texts, decoder annotations. Signal classification returns a `code` with `params`, and
+  decoding returns `byte_count` and `error_count`; the app translates them into its five
+  languages. For MCP clients, `summary` is now English with a decimal point; the new fields are
+  additive.
+
+### Fixed
+- Dragging the offset, trigger or cursor handles no longer selects the page text.
+- Decoder labels that do not fit their block in the UI language are hidden instead of
+  overflowing it.
+
 ## 0.2.8
 
 ### Added
