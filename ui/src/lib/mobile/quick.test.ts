@@ -13,6 +13,7 @@ const view: ViewSettings = {
   ],
   timePerDiv: 1e-3,
   horizontalOffset: 0,
+  maxRecord: 1_000_000,
 }
 
 const acq: AcquisitionSettings = {

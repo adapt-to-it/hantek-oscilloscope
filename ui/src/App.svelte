@@ -25,6 +25,7 @@
   import XyView from './lib/xy/XyView.svelte'
   import DecoderStrip from './lib/decoder/DecoderStrip.svelte'
   import { channelLabel, loadDecoder, saveDecoder } from './lib/shell/controls/decoder'
+  import { loadDepth, saveDepth } from './lib/shell/controls/depth'
   import MeasureGrid from './lib/measures/MeasureGrid.svelte'
   import { MeasureHistory } from './lib/measures/history'
   import { formatHz } from './lib/shell/format'
@@ -140,6 +141,7 @@
   /** Applica la vista subito a schermo e la invia al motore; se la rifiuta, torna all'ultima accettata. */
   function applyView(next: ViewSettings) {
     if (!view) return
+    if (next.maxRecord !== view.maxRecord) saveDepth(next.maxRecord)
     view = next
     edits.view++
     viewSender.push(next)
@@ -341,6 +343,10 @@
       .getView()
       .then(async (loaded) => {
         view = loaded
+        // La profondità di memoria dell'ultima sessione: su un collegamento lento evita i frame
+        // grandi fin dall'avvio.
+        const depth = loadDepth()
+        if (depth !== loaded.maxRecord) applyView({ ...loaded, maxRecord: depth })
         acq = await api.getAcquisition()
         tools = await api.getTools()
         const mode = await api.getInitialMode()

@@ -595,7 +595,17 @@ pub fn connect_remote(
     detach(&state);
     *state.previous_mode.lock().unwrap() = None;
     *state.keep_copy.lock().unwrap() = keep_copy;
-    install(&state, engine, Some(link), "remote", None);
+    install(&state, engine.clone(), Some(link), "remote", None);
+    // La profondità di memoria è un limite di questa app: vale anche per il motore remoto, che
+    // altrimenti manderebbe frame grandi finché l'utente non cambia la base dei tempi.
+    let view = current_view(&state.view, &engine);
+    let mut config = engine.config();
+    // Il collegamento è già in uso: se il server rifiuta, resta la sua configurazione.
+    if view.limit_record(&mut config)
+        && let Err(e) = engine.set_config(config)
+    {
+        eprintln!("link: memory depth not applied: {e}");
+    }
     Ok(())
 }
 

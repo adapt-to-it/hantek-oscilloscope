@@ -1,8 +1,10 @@
 <script lang="ts">
-  // Corpo della sezione Orizzontale: tempo/div, offset con Centra, pretrigger e riga di frequenza.
+  // Corpo della sezione Orizzontale: tempo/div, offset con Centra, pretrigger, profondità di
+  // memoria e riga di frequenza.
   import { tr } from '../../i18n/msg/trigger'
   import type { AcquisitionSettings, ViewSettings } from '../../types'
   import { TIME_STEPS, formatTime, step } from '../format'
+  import { RECORD_LIMITS, depthLabel } from './depth'
 
   interface Props {
     view: ViewSettings
@@ -26,6 +28,10 @@
 
   function withHorizontal(horizontalOffset: number) {
     onchange({ ...view, horizontalOffset })
+  }
+
+  function withDepth(maxRecord: number) {
+    onchange({ ...view, maxRecord })
   }
 
   function withPretrigger(pct: number) {
@@ -62,6 +68,15 @@
         oninput={(event) => withPretrigger(Number(event.currentTarget.value))}
         aria-label="Pretrigger" style="width:120px;accent-color:#ff9f43">
       <span class="mono" style="min-width:42px;text-align:right;font-size:13px">{pretriggerPct} %</span>
+    </div>
+  </div>
+  <div class="rw" data-help="memoryDepth">
+    <span class="lb">{tr('memoryDepth')}</span>
+    <div class="segrow" role="group" aria-label={tr('memoryDepth')}>
+      {#each RECORD_LIMITS as limit (limit)}
+        <button class="seg {view.maxRecord === limit ? 'on' : ''}" aria-pressed={view.maxRecord === limit}
+          onclick={() => withDepth(limit)}>{depthLabel(limit) ?? tr('depthAuto')}</button>
+      {/each}
     </div>
   </div>
   {#if info}

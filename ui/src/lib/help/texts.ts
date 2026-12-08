@@ -43,6 +43,7 @@ export type HelpId =
   | 'decoderChannel'
   | 'decoderThreshold'
   | 'engine'
+  | 'memoryDepth'
 
 export interface HelpText {
   title: string
@@ -182,6 +183,10 @@ export const HELP: Record<HelpId, HelpText> = {
   recordLength: {
     title: 'Lunghezza della registrazione',
     text: 'Indica quanti campioni vengono registrati in un’acquisizione. Un record lungo copre più tempo con più dettaglio, ma richiede più elaborazione. Lo strumento lo calcola in base alla base dei tempi e alla frequenza di campionamento.',
+  },
+  memoryDepth: {
+    title: 'Profondità memoria',
+    text: 'Limita i campioni per canale in un frame. Sotto Auto la frequenza scende alle basi dei tempi lunghe e i frame pesano meno. Con un oscilloscopio remoto su Wi-Fi debole, scegli 10k per avere frame più frequenti.',
   },
   math: {
     title: 'Funzioni matematiche',

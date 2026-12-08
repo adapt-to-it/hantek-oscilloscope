@@ -8,7 +8,7 @@ const EXPECTED: Record<HelpId, true> = {
   timePerDiv: true, horizontalOffset: true, channelEnable: true, voltsPerDiv: true,
   verticalOffset: true, probe: true, coupling: true, cursors: true, view: true, fftWindow: true,
   persistence: true, measurements: true, vpp: true, vrms: true, vacRms: true, frequency: true,
-  duty: true, riseTime: true, thd: true, phase: true, sampleRate: true, recordLength: true,
+  duty: true, riseTime: true, thd: true, phase: true, sampleRate: true, recordLength: true, memoryDepth: true,
   math: true, filter: true, classify: true, recording: true, decoder: true, mcp: true,
   device: true, trend: true,
   explain: true,
