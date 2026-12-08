@@ -29,11 +29,14 @@ jobs:
           distribution: temurin
           java-version: 17
 
-      - uses: android-actions/setup-android@v3
-
+      # L'SDK Android è già sul runner (ANDROID_HOME). android-actions/setup-android@v3
+      # fallisce perché chiede a sdkmanager il pacchetto 'tools', che non esiste più.
+      # L'NDK si scarica solo se l'immagine non ha già la versione richiesta.
       - name: NDK
         run: |
-          sdkmanager --install "ndk;$NDK_VERSION" > /dev/null
+          if [ ! -d "$ANDROID_HOME/ndk/$NDK_VERSION" ]; then
+            yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;$NDK_VERSION" > /dev/null
+          fi
           echo "NDK_HOME=$ANDROID_HOME/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
 
       - uses: actions/setup-node@v4
