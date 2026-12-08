@@ -3,7 +3,7 @@
 Changes in each release of Hantek Oscilloscope. The installers are on the
 [Releases](https://github.com/adapt-to-it/hantek-oscilloscope/releases) page.
 
-## Unreleased
+## 0.2.10
 
 ### Added
 - Hantek 6022BL, in testing (#17). The device is found with USB ID `04b4:602a` and gets its own
