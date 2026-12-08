@@ -1,5 +1,6 @@
 //! Endpoint WebSocket `/link` (protocollo in `link_proto`).
 
+use std::collections::VecDeque;
 use std::net::SocketAddr;
 use std::sync::{Arc, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
@@ -33,6 +34,38 @@ const STATUS_TICK: Duration = Duration::from_millis(100);
 const STATUS_EVERY: Duration = Duration::from_millis(250);
 /// Al massimo 60 frame al secondo.
 const FRAME_TICK: Duration = Duration::from_micros(16_667);
+/// Frame mandati e non ancora confermati, al massimo, per un client che manda `FrameAck`.
+/// Due tengono il collegamento occupato mentre la conferma del primo torna indietro.
+const FRAMES_UNACKED: usize = 2;
+
+/// Frame mandati e non ancora confermati. Il limite vale dal primo `FrameAck`: un client che
+/// non conferma riceve i frame come prima, e i frame restano nel buffer TCP del kernel.
+#[derive(Debug, Default)]
+struct AckWindow {
+    active: bool,
+    unacked: VecDeque<u64>,
+}
+
+impl AckWindow {
+    /// Vero se si può mandare un altro frame.
+    fn has_room(&self) -> bool {
+        !self.active || self.unacked.len() < FRAMES_UNACKED
+    }
+
+    fn sent(&mut self, sequence: u64) {
+        self.unacked.push_back(sequence);
+        // Prima del primo ack servono solo gli ultimi: i più vecchi sono già arrivati o persi.
+        if !self.active && self.unacked.len() > FRAMES_UNACKED {
+            self.unacked.pop_front();
+        }
+    }
+
+    /// Conferma `sequence` e tutti i frame precedenti.
+    fn acked(&mut self, sequence: u64) {
+        self.active = true;
+        self.unacked.retain(|&seq| seq > sequence);
+    }
+}
 
 /// Frame per il link: `[meta_len u32 LE][FrameMeta JSON][encode_frame_u8]`.
 pub fn encode_link_frame(frame: &Frame) -> Vec<u8> {
@@ -181,6 +214,7 @@ async fn session(
     let (done_tx, mut done_rx) = mpsc::channel::<(u64, Vec<u8>)>(1);
     let mut in_flight = false;
     let mut last_seq: Option<u64> = None;
+    let mut window = AckWindow::default();
     // Le risposte di SetConfig, RecordStart e RecordStop arrivano da task separati: il loop
     // continua a mandare frame e stato mentre il comando lavora.
     let (reply_tx, mut reply_rx) = mpsc::unbounded_channel::<ServerMsg>();
@@ -202,7 +236,7 @@ async fn session(
                     sent_at = Instant::now();
                 }
             }
-            _ = frame_tick.tick(), if !in_flight => {
+            _ = frame_tick.tick(), if !in_flight && window.has_room() => {
                 let newer = |f: &Arc<Frame>| last_seq.is_none_or(|seq| f.sequence > seq);
                 if let Some(frame) = state.engine.latest_frame().filter(newer) {
                     in_flight = true;
@@ -217,6 +251,7 @@ async fn session(
             Some((seq, bytes)) = done_rx.recv() => {
                 in_flight = false;
                 last_seq = Some(seq);
+                window.sent(seq);
                 if socket.send(Message::Binary(bytes.into())).await.is_err() {
                     break;
                 }
@@ -235,6 +270,7 @@ async fn session(
                         // Istantanei e senza risposta: restano in ordine nel loop.
                         ClientMsg::Run => state.engine.run(),
                         ClientMsg::Pause => state.engine.pause(),
+                        ClientMsg::FrameAck { sequence } => window.acked(sequence),
                         cmd => {
                             let state = state.clone();
                             let remote = remote.clone();
@@ -271,6 +307,8 @@ async fn command(
             state.engine.pause();
             return None;
         }
+        // Gestito nel loop della sessione.
+        ClientMsg::FrameAck { .. } => return None,
         ClientMsg::SetConfig { id, config } => {
             let engine = state.engine.clone();
             let res = offload(move || {
@@ -491,6 +529,98 @@ mod tests {
         };
         let bytes = encode_link_frame(&frame);
         assert!(decode_link_frame(&bytes[..bytes.len() - 1]).is_err());
+    }
+
+    #[test]
+    fn finestra_senza_ack_non_limita() {
+        let mut window = AckWindow::default();
+        for seq in 1..=10 {
+            assert!(window.has_room());
+            window.sent(seq);
+        }
+        assert_eq!(window.unacked.len(), FRAMES_UNACKED);
+    }
+
+    #[test]
+    fn finestra_con_ack_tiene_due_frame_in_viaggio() {
+        let mut window = AckWindow::default();
+        window.sent(1);
+        window.sent(4);
+        window.sent(9);
+        window.acked(4);
+        // Resta il 9: c'è posto per un altro.
+        assert!(window.has_room());
+        window.sent(12);
+        assert!(!window.has_room());
+        // Un ack cumulativo libera tutti i precedenti, anche quelli mai confermati uno per uno.
+        window.acked(12);
+        assert!(window.has_room());
+        assert!(window.unacked.is_empty());
+    }
+
+    async fn next_frame(ws: &mut Client) -> Frame {
+        loop {
+            let msg = ws
+                .next()
+                .await
+                .expect("connessione chiusa")
+                .expect("errore WebSocket");
+            if let ClientFrame::Binary(bytes) = msg {
+                return decode_link_frame(&bytes).expect("frame decodificabile");
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn sessione_con_ack_si_ferma_a_due_frame_non_confermati() {
+        let engine = Engine::start(Box::new(SimulatedSource::bench_default()), config()).unwrap();
+        let addr = SocketAddr::from(([127, 0, 0, 1], 0));
+        let server = spawn(
+            engine.clone(),
+            "simulator",
+            ServerConfig { addr, remote: None },
+        )
+        .unwrap();
+        let url = format!("ws://{}/link", server.addr());
+        let (mut ws, _) = tokio_tungstenite::connect_async(url).await.unwrap();
+        let wait = Duration::from_secs(5);
+        let ack = |sequence| {
+            ClientFrame::Text(
+                serde_json::to_string(&ClientMsg::FrameAck { sequence })
+                    .unwrap()
+                    .into(),
+            )
+        };
+
+        let first = tokio::time::timeout(wait, next_frame(&mut ws))
+            .await
+            .expect("frame");
+        ws.send(ack(first.sequence)).await.unwrap();
+        // Prima che l'ack arrivi il server non ha limiti e può aver mandato qualche frame in più;
+        // dopo ne manda al massimo `FRAMES_UNACKED` e si ferma, perché il test non conferma.
+        let mut last = first.sequence;
+        let mut seen = 0;
+        while let Ok(frame) =
+            tokio::time::timeout(Duration::from_millis(500), next_frame(&mut ws)).await
+        {
+            assert!(frame.sequence > last);
+            last = frame.sequence;
+            seen += 1;
+            assert!(seen <= 2 * FRAMES_UNACKED, "il server non si ferma");
+        }
+        assert!(seen >= 1, "nessun frame dopo l'ack");
+
+        // Confermato l'ultimo, i frame ripartono.
+        ws.send(ack(last)).await.unwrap();
+        let next = tokio::time::timeout(wait, next_frame(&mut ws))
+            .await
+            .expect("frame dopo l'ack");
+        assert!(next.sequence > last);
+
+        drop(ws);
+        tokio::task::spawn_blocking(move || server.shutdown())
+            .await
+            .unwrap();
     }
 
     async fn until(ws: &mut Client, mut want: impl FnMut(&ServerMsg) -> bool) -> ServerMsg {

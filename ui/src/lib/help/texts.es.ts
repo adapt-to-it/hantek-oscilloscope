@@ -134,6 +134,10 @@ export const HELP_ES: Record<HelpId, HelpText> = {
     title: 'Longitud del registro',
     text: 'Indica cuántas muestras se registran en una adquisición. Un registro largo cubre más tiempo con más detalle, pero requiere más procesamiento. El instrumento lo calcula según la base de tiempos y la frecuencia de muestreo.',
   },
+  memoryDepth: {
+    title: 'Profundidad de memoria',
+    text: 'Limita las muestras por canal en una trama. Por debajo de Auto, la frecuencia baja en las bases de tiempos largas y las tramas pesan menos. Con un osciloscopio remoto en Wi-Fi débil, elige 10k.',
+  },
   math: {
     title: 'Funciones matemáticas',
     text: 'Calcula una traza M a partir de CH1 y CH2: suma, diferencia o producto. La derivada y la integral usan solo CH1. La traza M aparece en pantalla como un canal más.',

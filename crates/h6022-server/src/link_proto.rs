@@ -29,6 +29,12 @@ pub enum ClientMsg {
     RecordStop {
         id: u64,
     },
+    /// Frame ricevuto, e con lui tutti i precedenti. Dal primo `FrameAck` il server tiene in
+    /// viaggio al massimo due frame non confermati: su un collegamento lento calano i frame al
+    /// secondo, non si accumula ritardo. Un server senza questo messaggio lo ignora.
+    FrameAck {
+        sequence: u64,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

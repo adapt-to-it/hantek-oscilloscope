@@ -4,7 +4,9 @@ use h6022_core::{EngineConfig, Slope, TriggerConfig, TriggerKind, TriggerMode};
 use h6022_usb::{AcquisitionConfig, Channel, ChannelMode, Coupling, SampleRate, VoltageRange};
 use serde::{Deserialize, Serialize};
 
-use crate::timebase::{DIVISIONS_X, acquisition_for, range_for, time_steps, volt_steps};
+use crate::timebase::{
+    DIVISIONS_X, MAX_RECORD, acquisition_for, range_for, time_steps, volt_steps,
+};
 use crate::trace::Viewport;
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -23,6 +25,15 @@ pub struct ViewSettings {
     pub time_per_div: f64,
     /// Spostamento orizzontale in secondi (positivo = la vista va a destra).
     pub horizontal_offset: f64,
+    /// Profondità di memoria: campioni massimi per canale in un frame (`RECORD_LIMITS`).
+    /// Sotto MAX_RECORD abbassa la frequenza alle basi dei tempi lunghe, e con lei i byte per
+    /// frame: serve su un collegamento remoto lento o su una macchina piccola.
+    #[serde(default = "default_max_record")]
+    pub max_record: usize,
+}
+
+fn default_max_record() -> usize {
+    MAX_RECORD
 }
 
 impl Default for ViewSettings {
@@ -42,6 +53,7 @@ impl Default for ViewSettings {
             ],
             time_per_div: 100e-6,
             horizontal_offset: 0.0,
+            max_record: MAX_RECORD,
         }
     }
 }
@@ -135,12 +147,13 @@ impl ViewSettings {
         }
     }
 
-    /// Come `apply`, ma solo per ciò che cambia rispetto a `previous`: base dei tempi e CH2
-    /// decidono frequenza, canali e record; V/div e offset di un canale la sua portata. Il resto
+    /// Come `apply`, ma solo per ciò che cambia rispetto a `previous`: base dei tempi, CH2 e
+    /// profondità di memoria decidono frequenza, canali e record; V/div e offset di un canale la sua portata. Il resto
     /// della configurazione, magari impostato da MCP o CLI, resta com'è.
     pub fn apply_changes(&self, previous: &ViewSettings, config: &mut EngineConfig) {
         if self.time_per_div != previous.time_per_div
             || self.channels[1].enabled != previous.channels[1].enabled
+            || self.max_record != previous.max_record
         {
             self.apply_timebase(config);
         }
@@ -159,13 +172,25 @@ impl ViewSettings {
             range_for(view.volts_per_div, view.offset_div, config.probe[ch]);
     }
 
+    /// Applica la profondità di memoria a una configurazione arrivata da fuori, per esempio quella
+    /// di un server remoto appena collegato: se il record supera il limite, frequenza e record
+    /// tornano quelli della base dei tempi. Vero se `config` è cambiata.
+    pub fn limit_record(&self, config: &mut EngineConfig) -> bool {
+        if config.record_length <= self.max_record {
+            return false;
+        }
+        let before = *config;
+        self.apply_timebase(config);
+        *config != before
+    }
+
     fn apply_timebase(&self, config: &mut EngineConfig) {
         let mode = if self.channels[1].enabled {
             ChannelMode::Dual
         } else {
             ChannelMode::Single
         };
-        let (rate, record) = acquisition_for(self.time_per_div, mode);
+        let (rate, record) = acquisition_for(self.time_per_div, mode, self.max_record);
         config.acquisition.sample_rate = rate;
         config.acquisition.mode = mode;
         config.record_length = record;
@@ -214,8 +239,55 @@ mod tests {
         let mut slower = next;
         slower.time_per_div = 1e-3;
         slower.apply_changes(&next, &mut config);
-        let (rate, record) = acquisition_for(1e-3, ChannelMode::Dual);
+        let (rate, record) = acquisition_for(1e-3, ChannelMode::Dual, MAX_RECORD);
         assert_eq!(config.acquisition.sample_rate, rate);
         assert_eq!(config.record_length, record);
+    }
+
+    #[test]
+    fn memory_depth_change_reapplies_timebase() {
+        let mut view = ViewSettings {
+            time_per_div: 1e-3,
+            ..ViewSettings::default()
+        };
+        let mut config = view.initial_config();
+        let previous = view;
+        view.max_record = 10_000;
+        view.apply_changes(&previous, &mut config);
+        assert_eq!(config.record_length, 10_000);
+        assert_eq!(
+            (config.acquisition.sample_rate, config.record_length),
+            acquisition_for(1e-3, ChannelMode::Dual, 10_000)
+        );
+        // La configurazione è quella della vista: la riconciliazione non cambia nulla.
+        assert_eq!(view.reconciled(&config), view);
+    }
+
+    #[test]
+    fn view_without_memory_depth_deserializes_to_auto() {
+        let json = r#"{"channels":[{"enabled":true,"voltsPerDiv":1,"offsetDiv":0},
+            {"enabled":false,"voltsPerDiv":1,"offsetDiv":0}],"timePerDiv":0.001,"horizontalOffset":0}"#;
+        let view: ViewSettings = serde_json::from_str(json).unwrap();
+        assert_eq!(view.max_record, MAX_RECORD);
+    }
+
+    #[test]
+    fn limit_record_lowers_an_external_record_over_the_limit() {
+        let auto = ViewSettings {
+            time_per_div: 1e-3,
+            ..ViewSettings::default()
+        };
+        let remote = auto.initial_config();
+        assert_eq!(remote.record_length, 160_000);
+
+        let mut config = remote;
+        assert!(!auto.limit_record(&mut config), "Auto non limita");
+        let small = ViewSettings {
+            max_record: 10_000,
+            ..auto
+        };
+        assert!(small.limit_record(&mut config));
+        assert_eq!(config.record_length, 10_000);
+        assert!(!small.limit_record(&mut config), "già nel limite");
     }
 }

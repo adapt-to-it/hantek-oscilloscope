@@ -13,6 +13,8 @@ export interface ViewSettings {
   timePerDiv: number
   /** Secondi; positivo = la vista va a destra. */
   horizontalOffset: number
+  /** Profondità di memoria: campioni massimi per canale in un frame (`RECORD_LIMITS`). */
+  maxRecord: number
 }
 
 export interface Status {
