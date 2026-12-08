@@ -134,6 +134,10 @@ export const HELP_DE: Record<HelpId, HelpText> = {
     title: 'Aufnahmelänge',
     text: 'Zeigt, wie viele Abtastwerte eine Erfassung aufnimmt. Eine lange Aufnahme deckt mehr Zeit mit mehr Details ab, braucht aber mehr Rechenaufwand. Das Gerät berechnet sie aus Zeitbasis und Abtastrate.',
   },
+  memoryDepth: {
+    title: 'Speichertiefe',
+    text: 'Begrenzt die Abtastwerte pro Kanal in einem Frame. Unter Auto sinkt die Abtastrate bei langen Zeitbasen, und die Frames werden kleiner. Bei einem entfernten Oszilloskop über schwaches WLAN wähle 10k.',
+  },
   math: {
     title: 'Mathematikfunktionen',
     text: 'Berechnet eine Kurve M aus CH1 und CH2: Summe, Differenz oder Produkt. Ableitung und Integral nutzen nur CH1. Die Kurve M erscheint auf dem Bildschirm wie ein weiterer Kanal.',

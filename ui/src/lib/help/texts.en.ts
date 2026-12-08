@@ -134,6 +134,10 @@ export const HELP_EN: Record<HelpId, HelpText> = {
     title: 'Record length',
     text: 'Shows how many samples are recorded in one acquisition. A long record covers more time with more detail, but needs more processing. The instrument calculates it from the time base and the sample rate.',
   },
+  memoryDepth: {
+    title: 'Memory depth',
+    text: 'Limits the samples per channel in one frame. Below Auto the sample rate drops on long time bases and frames get smaller. With a remote oscilloscope on weak Wi-Fi, choose 10k for more frequent frames.',
+  },
   math: {
     title: 'Math functions',
     text: 'Computes a trace M from CH1 and CH2: sum, difference or product. Derivative and integral use only CH1. Trace M appears on screen as one more channel.',

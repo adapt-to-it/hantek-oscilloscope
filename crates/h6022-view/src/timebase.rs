@@ -7,6 +7,8 @@ pub const DIVISIONS_Y: f32 = 8.0;
 /// Campioni massimi per canale in un frame.
 pub const MAX_RECORD: usize = 1_000_000;
 pub const MIN_RECORD: usize = 1_000;
+/// Profondità di memoria selezionabili, dalla più grande: `MAX_RECORD` è "Auto".
+pub const RECORD_LIMITS: [usize; 3] = [MAX_RECORD, 100_000, 10_000];
 
 const TIME_STEPS: &[f64] = &[
     1e-7, 2e-7, 5e-7, 1e-6, 2e-6, 5e-6, 1e-5, 2e-5, 5e-5, 1e-4, 2e-4, 5e-4, 1e-3, 2e-3, 5e-3, 1e-2,
@@ -70,9 +72,20 @@ pub fn max_reliable_rate(mode: ChannelMode) -> SampleRate {
 }
 
 /// Frequenza e lunghezza del record per riempire 10 divisioni a `time_per_div`.
-/// Sceglie la frequenza più alta non oltre `max_reliable_rate` con record <= MAX_RECORD.
-/// Il record è almeno MIN_RECORD. Se nessuna frequenza basta, usa la più bassa e MAX_RECORD.
-pub fn acquisition_for(time_per_div: f64, mode: ChannelMode) -> (SampleRate, usize) {
+/// Sceglie la frequenza più alta non oltre `max_reliable_rate` con record <= `max_record`
+/// (profondità di memoria, ridotta tra MIN_RECORD e MAX_RECORD). Il record è almeno MIN_RECORD.
+/// Se nemmeno la frequenza più bassa sta nel limite, usa quella: la finestra resta di 10 divisioni
+/// e il record supera `max_record` fino a MAX_RECORD. Lì i frame sono lenti e pesano poco.
+pub fn acquisition_for(
+    time_per_div: f64,
+    mode: ChannelMode,
+    max_record: usize,
+) -> (SampleRate, usize) {
+    let max_record = max_record.clamp(MIN_RECORD, MAX_RECORD);
+    let record_at = |rate: SampleRate| {
+        let needed = (10.0 * time_per_div * f64::from(rate.hz())).ceil() as usize;
+        needed.max(MIN_RECORD)
+    };
     let limit_hz = max_reliable_rate(mode).hz();
     let candidates = SampleRate::all()
         .iter()
@@ -80,13 +93,13 @@ pub fn acquisition_for(time_per_div: f64, mode: ChannelMode) -> (SampleRate, usi
         .copied()
         .filter(|rate| rate.hz() <= limit_hz);
     for rate in candidates {
-        let needed = (10.0 * time_per_div * f64::from(rate.hz())).ceil() as usize;
-        let record = needed.max(MIN_RECORD);
-        if record <= MAX_RECORD {
+        let record = record_at(rate);
+        if record <= max_record {
             return (rate, record);
         }
     }
-    (SampleRate::all()[0], MAX_RECORD)
+    let lowest = SampleRate::all()[0];
+    (lowest, record_at(lowest).min(MAX_RECORD))
 }
 
 /// La portata più sensibile che contiene ±4 divisioni attorno allo zero spostato di `offset_div`,
@@ -182,7 +195,7 @@ mod tests {
 
     #[test]
     fn one_ms_per_div_picks_highest_reliable_rate() {
-        let (rate, record) = acquisition_for(1e-3, ChannelMode::Single);
+        let (rate, record) = acquisition_for(1e-3, ChannelMode::Single, MAX_RECORD);
         assert!(record <= MAX_RECORD);
         assert!(record >= MIN_RECORD);
         assert_eq!(rate.hz(), 30_000_000);
@@ -190,16 +203,63 @@ mod tests {
 
     #[test]
     fn dual_channel_is_capped_at_16_mhz() {
-        let (rate, record) = acquisition_for(1e-3, ChannelMode::Dual);
+        let (rate, record) = acquisition_for(1e-3, ChannelMode::Dual, MAX_RECORD);
         assert!(record <= MAX_RECORD);
         assert_eq!(rate.hz(), 16_000_000);
     }
 
     #[test]
     fn ten_s_per_div_falls_back_to_lowest_rate() {
-        let (rate, record) = acquisition_for(10.0, ChannelMode::Single);
+        let (rate, record) = acquisition_for(10.0, ChannelMode::Single, MAX_RECORD);
         assert_eq!(rate.hz(), 20_000);
         assert_eq!(record, MAX_RECORD);
+    }
+
+    #[test]
+    fn memory_depth_keeps_full_rate_on_short_time_bases() {
+        // 10 µs/div: 3000 campioni a 30 MS/s, sotto il limite di 10k.
+        let (rate, record) = acquisition_for(1e-5, ChannelMode::Single, 10_000);
+        assert_eq!(rate.hz(), 30_000_000);
+        assert_eq!(record, 3_000);
+    }
+
+    #[test]
+    fn memory_depth_lowers_rate_on_long_time_bases() {
+        for limit in RECORD_LIMITS {
+            let (rate, record) = acquisition_for(1e-3, ChannelMode::Dual, limit);
+            assert!(record <= limit, "{limit}: record {record}");
+            // La finestra resta di 10 divisioni.
+            let window = record as f64 / f64::from(rate.hz());
+            assert!((window - 1e-2).abs() < 1e-3, "{limit}: finestra {window}");
+            // È la frequenza più alta nel limite: la successiva lo supererebbe.
+            let faster = SampleRate::all()
+                .iter()
+                .find(|r| r.hz() > rate.hz())
+                .unwrap();
+            if faster.hz() <= max_reliable_rate(ChannelMode::Dual).hz() {
+                assert!(1e-2 * f64::from(faster.hz()) > limit as f64, "{limit}");
+            }
+        }
+    }
+
+    #[test]
+    fn memory_depth_below_lowest_rate_keeps_the_window() {
+        // 100 ms/div con 10k: a 20 kS/s servono 20 000 campioni, il record supera il limite.
+        let (rate, record) = acquisition_for(0.1, ChannelMode::Single, 10_000);
+        assert_eq!(rate.hz(), 20_000);
+        assert_eq!(record, 20_000);
+    }
+
+    #[test]
+    fn memory_depth_is_clamped() {
+        assert_eq!(
+            acquisition_for(1e-3, ChannelMode::Single, 0),
+            acquisition_for(1e-3, ChannelMode::Single, MIN_RECORD)
+        );
+        assert_eq!(
+            acquisition_for(1e-3, ChannelMode::Single, usize::MAX),
+            acquisition_for(1e-3, ChannelMode::Single, MAX_RECORD)
+        );
     }
 
     #[test]

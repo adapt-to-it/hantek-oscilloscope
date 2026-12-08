@@ -134,6 +134,10 @@ export const HELP_FR: Record<HelpId, HelpText> = {
     title: 'Longueur de l’enregistrement',
     text: 'Indique combien d’échantillons sont enregistrés par acquisition. Un enregistrement long couvre plus de temps avec plus de détails, mais demande plus de calcul. L’instrument le calcule à partir de la base de temps.',
   },
+  memoryDepth: {
+    title: 'Profondeur mémoire',
+    text: 'Limite les échantillons par voie dans une trame. En dessous d’Auto, la fréquence baisse aux bases de temps longues et les trames sont plus légères. Avec un oscilloscope distant en Wi-Fi faible, choisissez 10k.',
+  },
   math: {
     title: 'Fonctions mathématiques',
     text: 'Calcule une trace M à partir de CH1 et CH2 : somme, différence ou produit. La dérivée et l’intégrale utilisent seulement CH1. La trace M apparaît à l’écran comme un canal supplémentaire.',
