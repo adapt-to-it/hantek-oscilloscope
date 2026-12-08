@@ -18,9 +18,11 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      # Un suffisso dopo il trattino (v0.2.10-test-android) segna una prerelease della stessa versione.
       - name: Il tag corrisponde a tauri.conf.json
         run: |
           tag="${GITHUB_REF_NAME#v}"
+          tag="${tag%%-*}"
           conf=$(jq -r .version crates/h6022-app/tauri.conf.json)
           if [ "$tag" != "$conf" ]; then
             echo "::error::Il tag v$tag non corrisponde alla versione $conf di tauri.conf.json. Usa scripts/release.sh."
