@@ -64,11 +64,15 @@ export function quickStep(
   }
 }
 
-/** Passi di t/div per un pizzico: dita che si allontanano danno t/div più piccolo. */
+/** Rapporto tra le distanze delle dita che vale un passo della sequenza 1-2-5. */
+export const PINCH_STEP = 1.5
+
+/** Passi della scala per un pizzico: uno ogni PINCH_STEP di variazione, negativi se le dita si
+ *  allontanano (scala più fine, si ingrandisce). */
 export function pinchSteps(ratio: number): number {
   if (!(ratio > 0) || !Number.isFinite(ratio)) return 0
   // 0 - x invece di -x: evita il -0 quando ratio è 1.
-  return 0 - Math.round(Math.log2(ratio) * 2)
+  return 0 - Math.trunc(Math.log(ratio) / Math.log(PINCH_STEP) + 1e-9 * Math.sign(Math.log(ratio)))
 }
 
 /** Valore di una misura, o '—' se manca o non è finito. */

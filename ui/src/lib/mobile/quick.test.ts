@@ -120,10 +120,13 @@ describe('quickStep', () => {
 })
 
 describe('pinchSteps', () => {
-  it('converte il rapporto in passi di t/div, con dita che si allontanano verso il basso', () => {
-    expect(pinchSteps(2)).toBe(-2)
-    expect(pinchSteps(0.5)).toBe(2)
+  it('fa un passo ogni 1,5 volte di distanza, verso il basso se le dita si allontanano', () => {
+    expect(pinchSteps(1.4)).toBe(0)
     expect(pinchSteps(1.5)).toBe(-1)
+    expect(pinchSteps(2)).toBe(-1)
+    expect(pinchSteps(2.25)).toBe(-2)
+    expect(pinchSteps(1 / 1.5)).toBe(1)
+    expect(pinchSteps(0.5)).toBe(1)
     expect(pinchSteps(1)).toBe(0)
   })
 

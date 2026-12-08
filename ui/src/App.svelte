@@ -39,6 +39,7 @@
   import HelpLayer from './lib/help/HelpLayer.svelte'
   import { nextMode, shortcutFor, toggleCommand, type RunCommand } from './lib/shell/keys'
   import { pushFps, type FpsSample } from './lib/shell/fps'
+  import { latestSender } from './lib/latest'
 
   const STATUS_INTERVAL_MS = 500
   const ERROR_MS = 5000
@@ -79,9 +80,8 @@
   let status = $state<Status | null>(null)
   let frame = $state<DisplayFrame | null>(null)
   let acq = $state<AcquisitionSettings | null>(null)
-  /** Modifiche locali in volo e modifiche iniziate in tutto: una lettura periodica partita prima
-   *  di una modifica non deve sovrascriverla, anche se la modifica è già finita. */
-  const pending = { acq: 0, view: 0 }
+  /** Modifiche iniziate in tutto: una lettura periodica partita prima di una modifica non deve
+   *  sovrascriverla, anche se la modifica è già finita. */
   const edits = { acq: 0, view: 0 }
   let measures = $state<MeasureSnapshot | null>(null)
   let display = $state<DisplayOptions>({ mode: 'time', window: 'flatTop', logFrequency: false, persistence: false, cursors: 'off', cursorChannel: 0 })
@@ -125,21 +125,23 @@
     errorTimer = setTimeout(() => (errorMsg = null), ERROR_MS)
   }
 
-  /** Applica la vista; se il motore la rifiuta, ripristina quella precedente. */
-  async function applyView(next: ViewSettings) {
+  // Un invio alla volta, sempre l'ultimo valore: durante un trascinamento la vista cambia a ogni
+  // movimento, e in remoto ogni invio aspetta la risposta del server.
+  const viewSender = latestSender<ViewSettings>(api.setView, (e, lastGood) => {
+    if (lastGood) view = lastGood
+    showError(tr('viewNotApplied', { error: String(e) }))
+  })
+  const acqSender = latestSender<AcquisitionSettings>(api.setAcquisition, (e, lastGood) => {
+    if (lastGood) acq = lastGood
+    showError(tr('acqNotApplied', { error: String(e) }))
+  })
+
+  /** Applica la vista subito a schermo e la invia al motore; se la rifiuta, torna all'ultima accettata. */
+  function applyView(next: ViewSettings) {
     if (!view) return
-    const previous = view
     view = next
-    pending.view++
     edits.view++
-    try {
-      await api.setView(next)
-    } catch (e) {
-      view = previous
-      showError(tr('viewNotApplied', { error: String(e) }))
-    } finally {
-      pending.view--
-    }
+    viewSender.push(next)
   }
 
   async function send(command: RunCommand) {
@@ -180,21 +182,12 @@
     applyView({ ...view, channels })
   }
 
-  /** Applica trigger e acquisizione; se il motore li rifiuta, ripristina quelli precedenti. */
-  async function applyAcq(next: AcquisitionSettings) {
+  /** Applica trigger e acquisizione; se il motore li rifiuta, torna agli ultimi accettati. */
+  function applyAcq(next: AcquisitionSettings) {
     if (!acq) return
-    const previous = acq
     acq = next
-    pending.acq++
     edits.acq++
-    try {
-      await api.setAcquisition(next)
-    } catch (e) {
-      acq = previous
-      showError(tr('acqNotApplied', { error: String(e) }))
-    } finally {
-      pending.acq--
-    }
+    acqSender.push(next)
   }
 
   /** Allinea la UI alle modifiche arrivate da MCP/CLI. Scarta la lettura se nel frattempo è
@@ -203,15 +196,15 @@
   async function syncRemote() {
     if (!acq || !view) return
     const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
-    if (pending.acq === 0) {
+    if (!acqSender.busy) {
       const before = edits.acq
       const remote = await api.getAcquisition()
-      if (pending.acq === 0 && edits.acq === before && !same(remote, acq)) acq = remote
+      if (!acqSender.busy && edits.acq === before && !same(remote, acq)) acq = remote
     }
-    if (pending.view === 0) {
+    if (!viewSender.busy) {
       const before = edits.view
       const remote = await api.getView()
-      if (pending.view === 0 && edits.view === before && !same(remote, view)) view = remote
+      if (!viewSender.busy && edits.view === before && !same(remote, view)) view = remote
     }
   }
 
@@ -387,6 +380,7 @@
             tStart={frame?.tStart ?? 0}
             tEnd={frame?.tEnd ?? 0}
             channelLabel={channelLabel(decoder.params)}
+            compact={mobile}
           />
         {/if}
       {/if}

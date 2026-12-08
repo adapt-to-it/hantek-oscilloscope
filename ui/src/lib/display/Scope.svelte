@@ -32,6 +32,16 @@
   const HANDLE_W = $derived(large ? 40 : 26)
   const HANDLE_H = $derived(large ? 32 : 20)
   const CURSOR_HIT = $derived(large ? 28 : 10)
+  // Area di tocco attorno alle maniglie: la clip-path della freccia ritaglia anche il tocco, quindi
+  // la presa sta su un contenitore trasparente più grande di quanto si vede.
+  const HIT_W = $derived(large ? 64 : HANDLE_W)
+  const HIT_H = $derived(large ? 56 : HANDLE_H)
+
+  /** Posizione verticale di una maniglia, tenuta dentro lo schermo perché resti afferrabile. */
+  function handleY(y: number): number {
+    const half = HANDLE_H / 2
+    return Math.min(Math.max(y, half), Math.max(half, height - half))
+  }
 
   const MATH_COLOR = '#b794f6'
   const CURSOR_COLOR = '#cfd5dd'
@@ -85,11 +95,12 @@
   const readout = $derived(cursorReadout(display.cursors, cursors))
 
   // Un'etichetta per ogni linea verticale della griglia, in tempo relativo al trigger.
+  // Sotto i 60 px per divisione le etichette si sovrappongono: se ne mostra una ogni due.
   const timeLabels = $derived(
     Array.from({ length: DIVISIONS_X + 1 }, (_, i) => ({
       i,
       text: fmtSI(timeRange.start + (i / DIVISIONS_X) * timeRange.span, 's'),
-    })),
+    })).filter((label) => width / DIVISIONS_X >= 60 || label.i % 2 === 0),
   )
 
   // Puntatore sopra il grafico, in pixel CSS; null fuori dal grafico o durante un trascinamento.
@@ -399,9 +410,15 @@
     {/if}
 
     {#if frame}
-      <div class="mono" data-help="verticalOffset" role="slider" aria-label={tr('offsetCh', { n: 1 })} aria-valuenow={view.channels[0].offsetDiv} tabindex="-1" onpointerdown={(e) => startChannelDrag(e, 0)} onpointermove={moveDrag} onpointerup={endDrag} onpointercancel={endDrag} style="position:absolute;left:0;top:{zeroY(0)}px;transform:translateY(-50%);opacity:{view.channels[0].enabled ? 1 : 0.35};width:{HANDLE_W}px;height:{HANDLE_H}px;padding-right:6px;background:{CH_COLORS[0]};color:#1a1403;font-size:12px;font-weight:700;display:flex;align-items:center;justify-content:center;clip-path:polygon(0 0,70% 0,100% 50%,70% 100%,0 100%);cursor:ns-resize;touch-action:none" title={tr('dragOffsetCh', { n: 1 })}>1</div>
-      <div class="mono" data-help="verticalOffset" role="slider" aria-label={tr('offsetCh', { n: 2 })} aria-valuenow={view.channels[1].offsetDiv} tabindex="-1" onpointerdown={(e) => startChannelDrag(e, 1)} onpointermove={moveDrag} onpointerup={endDrag} onpointercancel={endDrag} style="position:absolute;left:0;top:{zeroY(1)}px;transform:translateY(-50%);opacity:{view.channels[1].enabled ? 1 : 0.35};width:{HANDLE_W}px;height:{HANDLE_H}px;padding-right:6px;background:{CH_COLORS[1]};color:#021820;font-size:12px;font-weight:700;display:flex;align-items:center;justify-content:center;clip-path:polygon(0 0,70% 0,100% 50%,70% 100%,0 100%);cursor:ns-resize;touch-action:none" title={tr('dragOffsetCh', { n: 2 })}>2</div>
-      <div class="mono" data-help="triggerLevel" role="slider" aria-label={tr('triggerLevel')} aria-valuenow={triggerLevel} tabindex="-1" onpointerdown={startTriggerDrag} onpointermove={moveDrag} onpointerup={endDrag} onpointercancel={endDrag} style="position:absolute;right:0;top:{trigY}px;transform:translateY(-50%);height:{large ? 32 : 22}px;padding:0 {large ? 12 : 8}px 0 14px;background:{CH_COLORS[triggerSource]};color:#1a1403;font-size:12px;font-weight:700;display:flex;align-items:center;gap:6px;clip-path:polygon(0 50%,10px 0,100% 0,100% 100%,10px 100%);cursor:ns-resize;touch-action:none" title={tr('dragTrigger')}>T <span style="font-weight:500">{fmtSI(triggerLevel, 'V')}</span></div>
+      <div data-help="verticalOffset" role="slider" aria-label={tr('offsetCh', { n: 1 })} aria-valuenow={view.channels[0].offsetDiv} tabindex="-1" onpointerdown={(e) => startChannelDrag(e, 0)} onpointermove={moveDrag} onpointerup={endDrag} onpointercancel={endDrag} style="position:absolute;left:0;top:{handleY(zeroY(0))}px;transform:translateY(-50%);width:{HIT_W}px;height:{HIT_H}px;display:flex;align-items:center;cursor:ns-resize;touch-action:none" title={tr('dragOffsetCh', { n: 1 })}>
+        <div class="mono" style="pointer-events:none;opacity:{view.channels[0].enabled ? 1 : 0.35};width:{HANDLE_W}px;height:{HANDLE_H}px;padding-right:6px;background:{CH_COLORS[0]};color:#1a1403;font-size:12px;font-weight:700;display:flex;align-items:center;justify-content:center;clip-path:polygon(0 0,70% 0,100% 50%,70% 100%,0 100%)">1</div>
+      </div>
+      <div data-help="verticalOffset" role="slider" aria-label={tr('offsetCh', { n: 2 })} aria-valuenow={view.channels[1].offsetDiv} tabindex="-1" onpointerdown={(e) => startChannelDrag(e, 1)} onpointermove={moveDrag} onpointerup={endDrag} onpointercancel={endDrag} style="position:absolute;left:0;top:{handleY(zeroY(1))}px;transform:translateY(-50%);width:{HIT_W}px;height:{HIT_H}px;display:flex;align-items:center;cursor:ns-resize;touch-action:none" title={tr('dragOffsetCh', { n: 2 })}>
+        <div class="mono" style="pointer-events:none;opacity:{view.channels[1].enabled ? 1 : 0.35};width:{HANDLE_W}px;height:{HANDLE_H}px;padding-right:6px;background:{CH_COLORS[1]};color:#021820;font-size:12px;font-weight:700;display:flex;align-items:center;justify-content:center;clip-path:polygon(0 0,70% 0,100% 50%,70% 100%,0 100%)">2</div>
+      </div>
+      <div data-help="triggerLevel" role="slider" aria-label={tr('triggerLevel')} aria-valuenow={triggerLevel} tabindex="-1" onpointerdown={startTriggerDrag} onpointermove={moveDrag} onpointerup={endDrag} onpointercancel={endDrag} style="position:absolute;right:0;top:{handleY(trigY)}px;transform:translateY(-50%);min-width:{HIT_W}px;height:{HIT_H}px;display:flex;align-items:center;justify-content:flex-end;cursor:ns-resize;touch-action:none" title={tr('dragTrigger')}>
+        <div class="mono" style="pointer-events:none;height:{large ? 32 : 22}px;padding:0 {large ? 12 : 8}px 0 14px;background:{CH_COLORS[triggerSource]};color:#1a1403;font-size:12px;font-weight:700;display:flex;align-items:center;gap:6px;clip-path:polygon(0 50%,10px 0,100% 0,100% 100%,10px 100%)">T <span style="font-weight:500">{fmtSI(triggerLevel, 'V')}</span></div>
+      </div>
       {#if tmX !== null}
         <div style="position:absolute;top:0;left:{tmX}px;transform:translateX(-50%);width:0;height:0;border-left:7px solid transparent;border-right:7px solid transparent;border-top:11px solid {CH_COLORS[triggerSource]}" title={tr('triggerInstant')}></div>
       {/if}

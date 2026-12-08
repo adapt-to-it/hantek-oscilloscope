@@ -146,7 +146,7 @@ pub fn get_view(state: State<'_, AppState>) -> ViewSettings {
 }
 
 /// Applica la vista alla configurazione del motore. Se il motore la rifiuta, la vista resta quella di prima.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn set_view(state: State<'_, AppState>, view: ViewSettings) -> Result<(), String> {
     let engine = state.engine();
     let previous = current_view(&state.view, &engine);
@@ -158,7 +158,7 @@ pub fn set_view(state: State<'_, AppState>, view: ViewSettings) -> Result<(), St
 }
 
 /// `command`: "run", "stop" o "single".
-#[tauri::command]
+#[tauri::command(async)]
 pub fn run_command(state: State<'_, AppState>, command: String) -> Result<(), String> {
     let engine = state.engine();
     let mut previous = state.previous_mode.lock().unwrap();
@@ -249,7 +249,7 @@ pub fn get_trigger_level(state: State<'_, AppState>) -> f32 {
     state.engine().config().trigger.level
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn set_trigger_level(state: State<'_, AppState>, volts: f32) -> Result<(), String> {
     let engine = state.engine();
     let mut config = engine.config();
@@ -263,7 +263,7 @@ pub fn get_acquisition(state: State<'_, AppState>) -> AcquisitionSettings {
 }
 
 /// Applica trigger, sonde, accoppiamento e pretrigger. Se il motore li rifiuta, resta la configurazione di prima.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn set_acquisition(
     state: State<'_, AppState>,
     settings: AcquisitionSettings,
@@ -489,7 +489,7 @@ pub fn get_tools(state: State<'_, AppState>) -> ToolSettings {
 }
 
 /// Errore se il canale del filtro o la frequenza di taglio non sono validi.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn set_tools(state: State<'_, AppState>, tools: ToolSettings) -> Result<(), String> {
     tools.validate()?;
     *state.tools.lock().unwrap() = tools;

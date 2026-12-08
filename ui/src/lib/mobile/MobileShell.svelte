@@ -2,14 +2,14 @@
   // Guscio della variante mobile: barra superiore, area schermo, regolazione rapida, misure e navigazione.
   // Verticale: barra in basso e foglio dal basso per le schede. Orizzontale: colonna laterale con le schede.
   // Stato locale solo di navigazione; i valori e le azioni arrivano da App come props.
-  import { TIME_STEPS, step } from '../shell/format'
+  import { TIME_STEPS, VOLT_STEPS, step } from '../shell/format'
   import MeasureGrid from '../measures/MeasureGrid.svelte'
   import type { MobileShellProps, MobileTab, PanelTab, QuickTarget } from './types'
   import MobileTopBar from './MobileTopBar.svelte'
   import QuickAdjust from './QuickAdjust.svelte'
   import MeasureStrip from './MeasureStrip.svelte'
   import ConnectScreen from './ConnectScreen.svelte'
-  import { pinchSteps } from './quick'
+  import { PINCH_STEP, pinchSteps } from './quick'
   import { tr as trShell } from '../i18n/msg/shell'
   import { tr } from '../i18n/msg/mobile'
   import { onBackButtonPress } from '@tauri-apps/api/app'
@@ -69,17 +69,36 @@
     }
   })
 
-  // Pizzico: due dita sullo schermo; ogni variazione di distanza del 25% applica i passi di t/div.
+  // Pizzico: due dita sullo schermo. Dita affiancate in orizzontale regolano t/div; una sopra
+  // l'altra regolano V/div del canale scelto nella regolazione rapida (CH1 se è scelto Tempo o Trig).
+  // Ogni variazione di PINCH_STEP nella distanza vale un passo della sequenza 1-2-5.
   const touches = new Map<number, { x: number; y: number }>()
   let baseDistance = 0
+  let vertical = false
 
   function distance(): number {
     const [a, b] = [...touches.values()]
     return Math.hypot(a.x - b.x, a.y - b.y)
   }
 
+  function startPinch() {
+    const [a, b] = [...touches.values()]
+    vertical = Math.abs(a.y - b.y) > Math.abs(a.x - b.x)
+    baseDistance = distance()
+  }
+
   function zoom(steps: number) {
     const dir = steps > 0 ? 1 : -1
+    if (vertical) {
+      const ch = target === 'ch2' ? 1 : 0
+      const channels = [...view.channels] as typeof view.channels
+      let voltsPerDiv = channels[ch].voltsPerDiv
+      for (let i = 0; i < Math.abs(steps); i++) voltsPerDiv = step(VOLT_STEPS, voltsPerDiv, dir)
+      if (voltsPerDiv === channels[ch].voltsPerDiv) return
+      channels[ch] = { ...channels[ch], voltsPerDiv }
+      onchange({ ...view, channels })
+      return
+    }
     let timePerDiv = view.timePerDiv
     for (let i = 0; i < Math.abs(steps); i++) timePerDiv = step(TIME_STEPS, timePerDiv, dir)
     if (timePerDiv !== view.timePerDiv) onchange({ ...view, timePerDiv })
@@ -88,7 +107,7 @@
   function pointerDown(event: PointerEvent) {
     if (event.pointerType !== 'touch') return
     touches.set(event.pointerId, { x: event.clientX, y: event.clientY })
-    if (touches.size === 2) baseDistance = distance()
+    if (touches.size === 2) startPinch()
   }
 
   function pointerMove(event: PointerEvent) {
@@ -97,7 +116,7 @@
     if (touches.size !== 2 || baseDistance <= 0) return
     const current = distance()
     const ratio = current / baseDistance
-    if (ratio < 1.25 && ratio > 0.8) return
+    if (ratio < PINCH_STEP && ratio > 1 / PINCH_STEP) return
     baseDistance = current
     const steps = pinchSteps(ratio)
     if (steps !== 0) zoom(steps)
@@ -105,7 +124,7 @@
 
   function pointerUp(event: PointerEvent) {
     if (!touches.delete(event.pointerId)) return
-    if (touches.size === 2) baseDistance = distance()
+    if (touches.size === 2) startPinch()
   }
 </script>
 
