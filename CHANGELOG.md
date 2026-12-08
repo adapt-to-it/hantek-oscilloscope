@@ -3,6 +3,20 @@
 Changes in each release of Hantek Oscilloscope. The installers are on the
 [Releases](https://github.com/adapt-to-it/hantek-oscilloscope/releases) page.
 
+## 0.2.12
+
+### Added
+- Memory depth in the Horizontal section: Auto, 100k or 10k samples per channel in a frame. Below
+  Auto the sample rate drops at the long timebases and frames get smaller, for a remote
+  oscilloscope on a slow link or a small machine; the short timebases keep the full rate. The
+  limit also applies when the app connects to an `h6022 serve`, and the choice is kept across
+  restarts (#29, part of #24).
+
+### Changed
+- Remote link: the app confirms the frames it receives, and `h6022 serve` keeps at most two
+  unconfirmed frames in flight. On a slow link the frame rate drops instead of the delay growing
+  in the network buffers. An older app or server works as before (#28, part of #24).
+
 ## 0.2.11
 
 ### Added
