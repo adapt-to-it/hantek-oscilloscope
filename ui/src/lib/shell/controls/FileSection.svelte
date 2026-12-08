@@ -1,6 +1,7 @@
 <script lang="ts">
   // Corpo della sezione File: registrazione dei frame su disco ed export del logic analyzer.
   import type { DecoderSettings, ExportFormat, RecordFormat, RecordingView } from '../../types'
+  import { tr as trMobile } from '../../i18n/msg/mobile'
   import { exportLogic, startRecording, stopRecording } from '../../api'
   import { tr } from '../../i18n/msg/decoder'
   import { defaultFileName, fileName, formatBytes, limitOptions, recordingLabel } from './file'
@@ -89,6 +90,8 @@
       exportError = String(e)
     }
   }
+  // Sul telefono i file, remoti o locali, finiscono nella cartella Download del telefono stesso.
+  const onPhone = typeof navigator !== 'undefined' && /Android|iPhone|iPad/.test(navigator.userAgent)
 </script>
 
 {#snippet segRow(label: string, options: readonly { value: string; label: string }[], current: string, pick: (value: string) => void)}
@@ -144,5 +147,5 @@
     {/if}
   </div>
 
-  <div style="font-size:12px;color:#8a94a1">{remote ? tr('filesInRemote') : tr('filesIn', { dir: '~/h6022-recordings' })}</div>
+  <div style="font-size:12px;color:#8a94a1">{onPhone ? trMobile('filesOnPhone') : remote ? tr('filesInRemote') : tr('filesIn', { dir: '~/h6022-recordings' })}</div>
 </div>

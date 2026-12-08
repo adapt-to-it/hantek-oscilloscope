@@ -70,7 +70,7 @@
       onpointercancel={stopHold}
       onpointerleave={stopHold}
     >−</button>
-    <div class="val">
+    <div class="val" data-help={target === 'time' ? 'timePerDiv' : target === 'trigger' ? 'triggerLevel' : 'voltsPerDiv'}>
       <span class="k">{quickLabel(target)}</span>
       <span class="v mono">{quickValue(target, view, acq)}</span>
     </div>

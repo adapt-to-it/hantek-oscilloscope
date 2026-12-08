@@ -41,11 +41,24 @@
   const fTicks = $derived.by(() => {
     if (!data) return []
     const nyq = data.nyquistHz
-    return gridFreqs(data).map((f) => ({
-      left: freqToX(f, width, nyq, logFrequency, minHz),
-      text: formatHz(f),
-    }))
+    // Su un grafico stretto le etichette si toccano: si salta quella troppo vicina alla precedente.
+    let last = -Infinity
+    return gridFreqs(data)
+      .map((f) => ({ left: freqToX(f, width, nyq, logFrequency, minHz), text: formatHz(f) }))
+      .filter((t) => {
+        if (t.left - last < MIN_LABEL_GAP) return false
+        last = t.left
+        return true
+      })
   })
+
+  /** Distanza minima in pixel tra due etichette delle frequenze. */
+  const MIN_LABEL_GAP = 64
+  /** Sotto questa larghezza il riquadro dei picchi parte chiuso: coprirebbe metà del grafico. */
+  const PEAKS_OPEN_MIN_WIDTH = 480
+  /** Scelta dell'utente; null finché non tocca il riquadro. */
+  let peaksChoice = $state<boolean | null>(null)
+  const peaksOpen = $derived(peaksChoice ?? width >= PEAKS_OPEN_MIN_WIDTH)
 
   // Riquadro dei picchi: per ogni canale presente, i primi 3 picchi e la THD.
   const peakGroups = $derived(
@@ -179,9 +192,12 @@
     {/each}
 
     {#if data}
-      <div style="position:absolute;right:12px;top:12px;min-width:210px;padding:10px 12px;border-radius:10px;background:#0b0d10ee;border:1px solid #333b47;display:flex;flex-direction:column;gap:5px">
-        <div style="font-size:12px;font-weight:700;color:#c3cad4">{tr('peaks')}</div>
-        {#each peakGroups as g (g.name)}
+      <div style="position:absolute;right:12px;top:12px;min-width:{peaksOpen ? '210px' : '0'};padding:{peaksOpen ? '10px 12px' : '6px 10px'};border-radius:10px;background:#0b0d10ee;border:1px solid #333b47;display:flex;flex-direction:column;gap:5px">
+        <button type="button" aria-expanded={peaksOpen} onclick={() => (peaksChoice = !peaksOpen)}
+          style="all:unset;cursor:pointer;display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12px;font-weight:700;color:#c3cad4">
+          {tr('peaks')}<span aria-hidden="true" style="color:#9aa3af">{peaksOpen ? '▾' : '▸'}</span>
+        </button>
+        {#each peaksOpen ? peakGroups : [] as g (g.name)}
           <div class="mono" style="font-size:12px;font-weight:700;color:{g.color}">{g.name}</div>
           {#each g.peaks as p, n (n)}
             <div class="mono" style="display:flex;align-items:center;gap:8px;font-size:12px;color:#dde2e8"><span style="width:18px;height:18px;border-radius:50%;border:2px solid {g.color};color:{g.color};font-size:10px;font-weight:700;display:inline-flex;align-items:center;justify-content:center">{n + 1}</span><span>{p}</span></div>

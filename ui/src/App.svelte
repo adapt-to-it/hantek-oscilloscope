@@ -295,13 +295,16 @@
 
   /** Salva il canvas del display in PNG nella cartella delle registrazioni. */
   async function saveScreenshot() {
-    const canvas = document.querySelector<HTMLCanvasElement>('main canvas')
+    // Il display è in <main> sul desktop e nell'area .screen della variante mobile.
+    const canvas = document.querySelector<HTMLCanvasElement>('main canvas, .screen canvas')
     if (!canvas) return showError(tr('noDisplayToSave'))
     const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'))
     if (!blob) return showError(tr('imageNotCreated'))
     try {
       const path = await api.savePng(new Uint8Array(await blob.arrayBuffer()))
-      showNotice(tr('imageSaved', { path }))
+      // Sul telefono il percorso intero (/storage/emulated/0/…) è lungo e poco utile: basta da Download in poi.
+      const shown = path.includes('/Download/') ? path.slice(path.indexOf('/Download/') + 1) : path
+      showNotice(tr('imageSaved', { path: shown }))
     } catch (e) {
       showError(tr('imageNotSaved', { error: String(e) }))
     }
@@ -412,7 +415,8 @@
 {/snippet}
 
 {#if mobile}
-  <div class={explain ? 'exp' : ''}>
+  <!-- Niente selezione del testo con la pressione lunga: è un'app, non una pagina. I campi restano modificabili. -->
+  <div class={explain ? 'exp' : ''} style="-webkit-user-select:none;user-select:none;-webkit-touch-callout:none">
     {#if view && acq}
       <MobileShell
         {status}

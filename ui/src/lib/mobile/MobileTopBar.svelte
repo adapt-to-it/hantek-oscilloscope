@@ -10,6 +10,7 @@
   import RecordingsPanel from '../shell/RecordingsPanel.svelte'
   import { tr as trShell } from '../i18n/msg/shell'
   import { tr } from '../i18n/msg/mobile'
+  import { backendText } from '../i18n/msg/rust'
   import { LOCALES, LOCALE_NAMES, getLocale, setLocale, type Locale } from '../i18n/i18n.svelte'
 
   let { status, recording, mode, explain, onrun, onsingle, onmode, onexplain, onscreenshot }: MobileTopBarProps = $props()
@@ -30,6 +31,14 @@
   let isStopped = $derived(!status || status.runState === 'stopped')
   let runCls = $derived(isStopped ? 'run' : 'stop')
   let runLabel = $derived(toggleCommand(status?.runState ?? 'stopped') === 'run' ? 'Run' : 'Stop')
+  // Download di una registrazione remota: sul desktop è un chip nella barra, qui una riga sotto.
+  let download = $derived.by(() => {
+    const d = status?.download
+    if (!d) return null
+    if (d.error) return { error: true, text: tr('downloadFailed', { name: d.name, error: backendText(d.error) }) }
+    const pct = d.total > 0 ? Math.min(100, Math.floor((d.done * 100) / d.total)) : 0
+    return { error: false, text: tr('downloadProgress', { name: d.name, pct }) }
+  })
 
   function onwindowpointer(event: PointerEvent) {
     if (menuOpen && wrap && !wrap.contains(event.target as Node)) menuOpen = false
@@ -54,15 +63,15 @@
 
 <div class="wrap" bind:this={wrap}>
   <div class="top">
-    <button class="conn" onclick={() => (remoteOpen = true)} aria-label={trShell('deviceAria', { stato: chip.label })}>
+    <button class="conn" data-help="device" onclick={() => (remoteOpen = true)} aria-label={trShell('deviceAria', { stato: chip.label })}>
       <span class="dot" style="background:{chip.color};box-shadow:0 0 8px {chip.color}"></span>
       <span class="host mono">{chip.name}</span>
     </button>
     {#if recording?.running}
       <span class="rec" title={recording.path} aria-hidden="true"></span>
     {/if}
-    <button class="btn icon" aria-label={tr('singleAria')} title={trShell('single')} onclick={onsingle}>1×</button>
-    <button class="btn {runCls}" onclick={onrun}>{runLabel}</button>
+    <button class="btn icon" data-help="single" aria-label={tr('singleAria')} title={trShell('single')} onclick={onsingle}>1×</button>
+    <button class="btn {runCls}" data-help={isStopped ? 'run' : 'stop'} onclick={onrun}>{runLabel}</button>
     <button class="btn icon" aria-label={tr('menu')} aria-expanded={menuOpen} onclick={() => (menuOpen = !menuOpen)}>⋮</button>
   </div>
 
@@ -98,8 +107,17 @@
   {/if}
 </div>
 
+{#if explain}
+  <div class="helpbar" role="status">
+    <span>{tr('explainHint')}</span>
+    <button class="btn" onclick={onexplain}>{tr('explainDone')}</button>
+  </div>
+{/if}
+{#if download}
+  <div role={download.error ? 'alert' : 'status'} class="line {download.error ? 'err' : 'dl'}">{download.text}</div>
+{/if}
 {#if commandError}
-  <div role="alert" class="err">{commandError}</div>
+  <div role="alert" class="line err">{backendText(commandError)}</div>
 {/if}
 {#if remoteOpen}
   <RemoteModal onclose={() => (remoteOpen = false)} />
@@ -222,10 +240,34 @@
     font-weight: 600;
     font-size: 13px;
   }
-  .err {
+  .line {
+    flex: none;
     font-size: 13px;
-    color: #f87171;
     padding: 6px 12px;
     text-wrap: pretty;
+    overflow-wrap: anywhere;
+  }
+  .err {
+    color: #f87171;
+  }
+  .dl {
+    color: #4da3ff;
+  }
+  .helpbar {
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 6px 12px;
+    background: #16233a;
+    color: #cfe0ff;
+    font-size: 13px;
+  }
+  .helpbar span {
+    flex: 1;
+  }
+  .helpbar .btn {
+    height: 34px;
+    padding: 0 14px;
   }
 </style>

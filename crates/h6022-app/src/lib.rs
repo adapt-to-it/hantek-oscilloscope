@@ -111,7 +111,7 @@ pub fn run() {
         ])
         .setup(|app| {
             #[cfg(mobile)]
-            if let Ok(dir) = app.path().app_data_dir() {
+            if let Some(dir) = mobile_recordings_root(app.handle()) {
                 h6022_record::set_recordings_root(dir);
             }
             // SIGINT e SIGTERM chiudono l'app con la stessa sequenza della chiusura della finestra.
@@ -136,4 +136,31 @@ pub fn run() {
             };
         }
     });
+}
+
+/// Radice dei file salvati su telefono: la cartella Download pubblica, dove l'utente li ritrova con
+/// il file manager, se l'app ci può scrivere (Android 11 e successivi); altrimenti la cartella dati
+/// dell'app.
+#[cfg(mobile)]
+fn mobile_recordings_root(app: &tauri::AppHandle) -> Option<std::path::PathBuf> {
+    let path = app.path();
+    // Su Android download_dir() è la cartella privata Android/data/<app>/files/Download, che i file
+    // manager non mostrano: prima si prova quella pubblica, dove da Android 11 l'app crea i propri file.
+    #[cfg(target_os = "android")]
+    let public = Some(std::path::PathBuf::from("/storage/emulated/0/Download"));
+    #[cfg(not(target_os = "android"))]
+    let public: Option<std::path::PathBuf> = None;
+    [public, path.download_dir().ok(), path.app_data_dir().ok()]
+        .into_iter()
+        .flatten()
+        .find(|dir| writable(&dir.join("h6022-recordings")))
+}
+
+/// Vero se nella cartella, creata se manca, si può creare un file.
+#[cfg(mobile)]
+fn writable(dir: &std::path::Path) -> bool {
+    let probe = dir.join(".h6022-probe");
+    let ok = std::fs::create_dir_all(dir).is_ok() && std::fs::write(&probe, b"").is_ok();
+    let _ = std::fs::remove_file(&probe);
+    ok
 }

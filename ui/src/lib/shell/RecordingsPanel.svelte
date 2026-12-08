@@ -101,7 +101,7 @@
     {:else if items.length === 0}
       <div style="font-size:13px;color:#9aa3af">{tr('recordingsEmpty')}</div>
     {:else}
-      <table style="width:100%;border-collapse:collapse;font-size:13px">
+      <table class="recs" style="width:100%;border-collapse:collapse;font-size:13px">
         <thead>
           <tr style="text-align:left;color:#9aa3af;border-bottom:1px solid #232932">
             <th style="padding:6px 8px;font-weight:600">{tr('recordingsName')}</th>
@@ -113,10 +113,10 @@
         <tbody>
           {#each items as item (item.name)}
             <tr style="border-bottom:1px solid #1b2128">
-              <td class="mono" style="padding:8px;word-break:break-all">{item.name}</td>
+              <td class="mono name" style="padding:8px;word-break:break-all">{item.name}</td>
               <td class="mono" style="padding:8px;white-space:nowrap;color:#c3cad4">{formatBytes(item.bytes)}</td>
               <td style="padding:8px;white-space:nowrap;color:#c3cad4">{date(item.modified)}</td>
-              <td style="padding:8px;white-space:nowrap">
+              <td class="actions" style="padding:8px;white-space:nowrap">
                 <div style="display:flex;gap:6px;justify-content:flex-end">
                   <button class="btn" disabled={busy !== null} onclick={() => download(item)}>{tr('recordingsDownload')}</button>
                   <button class="btn" disabled={busy !== null} onclick={() => remove(item)}>{armed === item.name ? tr('recordingsDeleteSure') : tr('recordingsDelete')}</button>
@@ -129,3 +129,29 @@
     {/if}
   </div>
 </div>
+
+<style>
+  /* Schermo stretto (telefono): una scheda per file, nome e pulsanti su righe intere. */
+  @media (max-width: 560px) {
+    .recs thead {
+      display: none;
+    }
+    .recs tr {
+      display: grid;
+      grid-template-columns: auto 1fr;
+      gap: 4px 12px;
+      padding: 10px 0;
+    }
+    .recs td {
+      padding: 0 !important;
+    }
+    .recs td.name,
+    .recs td.actions {
+      grid-column: 1 / -1;
+    }
+    .recs td.actions div {
+      justify-content: flex-start !important;
+      margin-top: 4px;
+    }
+  }
+</style>

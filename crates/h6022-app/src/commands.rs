@@ -662,7 +662,8 @@ fn remote_target(state: &AppState) -> Result<RemoteTarget, String> {
         .ok_or_else(|| "no remote server connected".to_string())
 }
 
-/// Cartella Download su desktop. Su Android e iOS la cartella dati dell'app, come le immagini salvate.
+/// Cartella Download su desktop. Su telefono quella delle registrazioni: Download/h6022-recordings, o la
+/// cartella dati dell'app se Download non è scrivibile.
 #[cfg(desktop)]
 fn download_dir(app: &AppHandle) -> Result<PathBuf, String> {
     app.path().download_dir().map_err(|e| e.to_string())

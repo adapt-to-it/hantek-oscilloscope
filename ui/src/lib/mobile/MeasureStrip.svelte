@@ -9,7 +9,7 @@
   let cards = $derived(compactMeasures(snapshot, enabled))
 </script>
 
-<section class="measures">
+<section class="measures" data-help="measurements">
   <div class="mhead">
     <span>{tr('measures')}</span>
     <button class="lnk" onclick={onall}>{tr('allMeasures')}</button>
