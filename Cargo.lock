@@ -1416,6 +1416,7 @@ dependencies = [
  "h6022-server",
  "h6022-usb",
  "h6022-view",
+ "libc",
  "reqwest",
  "serde",
  "serde_json",

@@ -1,3 +1,7 @@
+<script lang="ts" module>
+  export type TabId = 'controls' | 'decoder' | 'tools'
+</script>
+
 <script lang="ts">
   // Contenuto dell'aside, con le schede Controlli, Decoder e Strumenti. Controlli: fisarmonica con Orizzontale, un canale per volta, Trigger e Display.
   // Una sola sezione aperta alla volta. Ogni modifica produce un oggetto nuovo; l'applicazione al motore la fa il genitore.
@@ -32,11 +36,11 @@
     onrecording: (r: RecordingView | null) => void
     /** Collegato a un server remoto. */
     remote?: boolean
+    /** Scheda fissa, senza la riga delle schede: la sceglie la barra in basso della variante mobile. */
+    fixedTab?: TabId
   }
 
-  let { view, acq, display, decoder, tools, onchange, onacq, ondisplay, ondecoder, ontools, info, recording, onrecording, remote = false }: Props = $props()
-
-  type TabId = 'controls' | 'decoder' | 'tools'
+  let { view, acq, display, decoder, tools, onchange, onacq, ondisplay, ondecoder, ontools, info, recording, onrecording, remote = false, fixedTab }: Props = $props()
 
   const TABS = [
     { id: 'controls', label: 'tabControls' },
@@ -44,7 +48,8 @@
     { id: 'tools', label: 'tabTools' },
   ] as const
 
-  let tab = $state<TabId>('controls')
+  let chosen = $state<TabId>('controls')
+  const tab = $derived(fixedTab ?? chosen)
 
   /** Pallino di stato accanto all'etichetta: verde con il decoder attivo, rosso con una registrazione in corso. */
   const badges = $derived<Record<TabId, string | null>>({
@@ -125,14 +130,16 @@
 </script>
 
 <div style="display:flex;flex-direction:column">
+  {#if !fixedTab}
   <div style="position:sticky;top:0;z-index:5;background:#12151a;padding:10px 12px;border-bottom:1px solid #20262e">
     <div class="segrow" role="group" aria-label={tr('panelAria')} data-help="panelTabs" style="display:flex;width:100%">
       {#each TABS as option (option.id)}
         <button class="seg {tab === option.id ? 'on' : ''}" style="flex:1" aria-pressed={tab === option.id}
-          onclick={() => (tab = option.id)}>{tr(option.label)}{#if badges[option.id]}<span style="margin-left:6px;width:7px;height:7px;border-radius:50%;background:{badges[option.id]};display:inline-block"></span>{/if}</button>
+          onclick={() => (chosen = option.id)}>{tr(option.label)}{#if badges[option.id]}<span style="margin-left:6px;width:7px;height:7px;border-radius:50%;background:{badges[option.id]};display:inline-block"></span>{/if}</button>
       {/each}
     </div>
   </div>
+  {/if}
 
   {#if tab === 'controls'}
     {#each sections as section (section.id)}

@@ -28,6 +28,8 @@
   import MeasureGrid from './lib/measures/MeasureGrid.svelte'
   import { MeasureHistory } from './lib/measures/history'
   import { formatHz } from './lib/shell/format'
+  import MobileShell from './lib/mobile/MobileShell.svelte'
+  import type { PanelTab } from './lib/mobile/types'
   import { tr } from './lib/i18n/msg/display'
   import { tr as trRec } from './lib/i18n/msg/decoder'
   import { fileName } from './lib/shell/controls/file'
@@ -94,6 +96,16 @@
   let tools = $state<ToolSettings>({ math: 'off', filter: { channel: 0, kind: 'none', cutoffHz: 10e3 } })
   let cursors = $state<CursorPositions>({ t1: -1e-4, t2: 1e-4, v1: 1, v2: -1 })
   let explain = $state(false)
+  // Variante mobile: telefono o tablet (puntatore touch) oppure finestra stretta. Su desktop la finestra Tauri non scende sotto 1024 px.
+  const MOBILE_QUERY = '(pointer: coarse), (max-width: 900px)'
+  let mobile = $state(typeof matchMedia === 'function' && matchMedia(MOBILE_QUERY).matches)
+  $effect(() => {
+    if (typeof matchMedia !== 'function') return
+    const query = matchMedia(MOBILE_QUERY)
+    const update = () => (mobile = query.matches)
+    query.addEventListener('change', update)
+    return () => query.removeEventListener('change', update)
+  })
   const history = new MeasureHistory()
   let historyVersion = $state(0)
   /** Ultima operazione scelta: il tasto M la riattiva dopo averla spenta. */
@@ -359,6 +371,81 @@
 
 <svelte:window onkeydown={onKey} />
 
+{#snippet screen()}
+      {#if view}
+        {#if display.mode === 'spectrum'}
+          <SpectrumView data={spectrum} logFrequency={display.logFrequency} />
+        {:else if display.mode === 'xy'}
+          <XyView data={xy} {view} />
+        {:else}
+          <Scope large={mobile} {frame} {view} {display} {cursors} oncursors={(c) => (cursors = c)} {triggerLevel} triggerSource={acq?.triggerSource === 2 ? 1 : 0} frequencies={[measures?.channels[0]?.frequency ?? null, measures?.channels[1]?.frequency ?? null]} oncolumns={onColumns} onoffset={onOffset} ontriggerlevel={onTriggerLevel} />
+        {/if}
+        {#if decoder.enabled && display.mode === 'time'}
+          <DecoderStrip
+            view={decoded}
+            error={decodeError}
+            tStart={frame?.tStart ?? 0}
+            tEnd={frame?.tEnd ?? 0}
+            channelLabel={channelLabel(decoder.params)}
+          />
+        {/if}
+      {/if}
+{/snippet}
+
+{#snippet panel(tab: PanelTab)}
+      {#if view && acq}
+        <ControlPanel
+          fixedTab={tab}
+          remote={status?.remote != null}
+          {view}
+          {acq}
+          {display}
+          {decoder}
+          {tools}
+          ontools={applyTools}
+          {info}
+          {recording}
+          onrecording={onRecording}
+          onchange={applyView}
+          onacq={applyAcq}
+          ondecoder={applyDecoder}
+          ondisplay={(next) => {
+            display = next
+            refreshAnalysis()
+          }}
+        />
+      {/if}
+{/snippet}
+
+{#if mobile}
+  <div class={explain ? 'exp' : ''}>
+    {#if view && acq}
+      <MobileShell
+        {status}
+        {recording}
+        mode={display.mode}
+        {explain}
+        onexplain={() => (explain = !explain)}
+        onrun={onRun}
+        onsingle={() => send('single')}
+        onmode={setMode}
+        onscreenshot={saveScreenshot}
+        {view}
+        {acq}
+        onchange={applyView}
+        onacq={applyAcq}
+        {measures}
+        {history}
+        {historyVersion}
+        {notice}
+        error={errorMsg}
+        {screen}
+        {panel}
+      />
+    {/if}
+    <HelpLayer active={explain} />
+  </div>
+{:else}
 <div class="app {explain ? 'exp' : ''}" style="display:flex;flex-direction:column;height:100vh;min-height:720px;background:#0b0d10;position:relative">
   <TopBar {status} {recording} mode={display.mode} triggered={frame?.triggered ?? null} {explain} onexplain={() => (explain = !explain)} onrun={onRun} onsingle={() => send('single')} onmode={setMode} />
 
@@ -374,22 +461,7 @@
   <main style="flex:1;min-height:0;display:flex;flex-wrap:wrap;gap:14px;padding:14px 16px;overflow:auto;align-items:stretch">
     <div style="flex:1 1 640px;min-width:0;display:flex;flex-direction:column;gap:12px">
       {#if view}
-        {#if display.mode === 'spectrum'}
-          <SpectrumView data={spectrum} logFrequency={display.logFrequency} />
-        {:else if display.mode === 'xy'}
-          <XyView data={xy} {view} />
-        {:else}
-          <Scope {frame} {view} {display} {cursors} oncursors={(c) => (cursors = c)} {triggerLevel} triggerSource={acq?.triggerSource === 2 ? 1 : 0} frequencies={[measures?.channels[0]?.frequency ?? null, measures?.channels[1]?.frequency ?? null]} oncolumns={onColumns} onoffset={onOffset} ontriggerlevel={onTriggerLevel} />
-        {/if}
-        {#if decoder.enabled && display.mode === 'time'}
-          <DecoderStrip
-            view={decoded}
-            error={decodeError}
-            tStart={frame?.tStart ?? 0}
-            tEnd={frame?.tEnd ?? 0}
-            channelLabel={channelLabel(decoder.params)}
-          />
-        {/if}
+        {@render screen()}
         <MeasureGrid snapshot={measures} enabled={[view.channels[0].enabled, view.channels[1].enabled]} {history} version={historyVersion} />
       {/if}
     </div>
@@ -425,3 +497,4 @@
   <Footer {status} {fps} />
   <HelpLayer active={explain} />
 </div>
+{/if}

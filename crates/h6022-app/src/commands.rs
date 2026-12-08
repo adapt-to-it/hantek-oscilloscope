@@ -662,8 +662,15 @@ fn remote_target(state: &AppState) -> Result<RemoteTarget, String> {
         .ok_or_else(|| "no remote server connected".to_string())
 }
 
+/// Cartella Download su desktop. Su Android e iOS la cartella dati dell'app, come le immagini salvate.
+#[cfg(desktop)]
 fn download_dir(app: &AppHandle) -> Result<PathBuf, String> {
     app.path().download_dir().map_err(|e| e.to_string())
+}
+
+#[cfg(mobile)]
+fn download_dir(_app: &AppHandle) -> Result<PathBuf, String> {
+    h6022_record::recordings_dir().map_err(|e| e.to_string())
 }
 
 /// Cartella locale dove arriva la registrazione: il percorso scelto, relativo alla cartella Download.

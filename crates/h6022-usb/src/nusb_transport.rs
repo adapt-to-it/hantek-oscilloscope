@@ -37,6 +37,7 @@ fn transfer_err(e: TransferError) -> Error {
 }
 
 /// Elenca i dispositivi con il VID e il PID indicati.
+#[cfg(not(target_os = "android"))]
 pub fn list(vendor_id: u16, product_id: u16) -> Result<Vec<UsbId>> {
     let devices = nusb::list_devices().wait().map_err(usb_err)?;
     Ok(devices
@@ -52,6 +53,7 @@ pub fn list(vendor_id: u16, product_id: u16) -> Result<Vec<UsbId>> {
 
 /// Reset della porta USB: il dispositivo ripete l'enumerazione, il firmware in RAM resta.
 /// macOS rifiuta il reset con un'interfaccia reclamata, quindi apre il dispositivo senza reclamarla.
+#[cfg(not(target_os = "android"))]
 pub fn reset(vendor_id: u16, product_id: u16) -> Result<()> {
     let info = nusb::list_devices()
         .wait()
@@ -66,8 +68,26 @@ pub fn reset(vendor_id: u16, product_id: u16) -> Result<()> {
         .map_err(usb_err)
 }
 
+// Android non permette di enumerare il bus USB: il dispositivo arriva solo da UsbManager, come file
+// descriptor (nusb::Device::from_fd). Finché quella via non c'è, il 6022BE risulta assente.
+#[cfg(target_os = "android")]
+pub fn list(_vendor_id: u16, _product_id: u16) -> Result<Vec<UsbId>> {
+    Ok(Vec::new())
+}
+
+#[cfg(target_os = "android")]
+pub fn reset(_vendor_id: u16, _product_id: u16) -> Result<()> {
+    Err(Error::NotFound)
+}
+
 impl NusbTransport {
+    #[cfg(target_os = "android")]
+    pub fn open(_vendor_id: u16, _product_id: u16) -> Result<Self> {
+        Err(Error::NotFound)
+    }
+
     /// Apre il primo dispositivo con VID e PID indicati e reclama l'interfaccia 0.
+    #[cfg(not(target_os = "android"))]
     pub fn open(vendor_id: u16, product_id: u16) -> Result<Self> {
         let info = nusb::list_devices()
             .wait()
