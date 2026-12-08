@@ -9,6 +9,8 @@ name: Android
 on:
   workflow_call:
   workflow_dispatch:
+  push:
+    branches: [claude/ci-speed-0804c4]
 
 permissions:
   contents: read
