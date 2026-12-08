@@ -183,3 +183,9 @@ jobs:
             tar -czf "$archive.tar.gz" -C dist-cli .
             gh release upload "$GITHUB_REF_NAME" "$archive.tar.gz" --clobber
           fi
+
+  # APK Android, allegato alla release creata dal job build.
+  android:
+    needs: build
+    uses: ./.github/workflows/android.yml
+    secrets: inherit

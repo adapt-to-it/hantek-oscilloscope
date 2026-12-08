@@ -19,5 +19,10 @@
 /firmware/fx2lib/lib/interrupts/*.rst
 /ui/node_modules
 /ui/dist
-/crates/h6022-app/gen
+/crates/h6022-app/gen/schemas
 /docs/h6022-design-brief.zip
+
+# Segreti locali, come la firma Android
+/.env
+*.jks
+*.keystore
