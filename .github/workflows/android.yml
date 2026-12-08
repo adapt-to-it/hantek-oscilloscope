@@ -1,5 +1,5 @@
-# APK Android. Lo richiama il workflow Release, che allega l'APK alla release del tag,
-# oppure lo avvii a mano da Actions → Android → Run workflow e lo scarichi dagli artifact.
+# APK Android, caricato come artifact android-apk. Lo richiama il workflow Release, che lo
+# allega alla release del tag, oppure lo avvii a mano da Actions → Android → Run workflow.
 #
 # Firma: secret ANDROID_KEYSTORE_BASE64 (il file .jks in base64), ANDROID_KEYSTORE_PASSWORD,
 # ANDROID_KEY_ALIAS e, se diversa da quella del keystore, ANDROID_KEY_PASSWORD.
@@ -11,7 +11,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 env:
   CARGO_TERM_COLOR: always
@@ -49,6 +49,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: android
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Dipendenze dell'interfaccia
         working-directory: ui
@@ -97,8 +98,3 @@ jobs:
           name: android-apk
           path: ${{ steps.apk.outputs.path }}
 
-      - name: Allega l'APK alla release
-        if: startsWith(github.ref, 'refs/tags/v')
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh release upload "$GITHUB_REF_NAME" "${{ steps.apk.outputs.path }}" --clobber

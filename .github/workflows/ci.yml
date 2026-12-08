@@ -8,6 +8,8 @@ on:
 
 env:
   CARGO_TERM_COLOR: always
+  # Nei test bastano le righe nei backtrace: meno debug info, compilazione e link più rapidi.
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
 
 jobs:
   test:
@@ -36,7 +38,11 @@ jobs:
         with:
           components: clippy
 
+      # Le cache create su un tag restano visibili solo a quel tag: si salvano solo su main,
+      # dove le ritrovano tutte le run successive (anche quelle avviate da un tag).
       - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       # L'app Tauri incorpora ui/dist durante la compilazione: l'interfaccia va costruita prima.
       - name: Interfaccia
