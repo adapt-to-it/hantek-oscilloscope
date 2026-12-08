@@ -374,3 +374,33 @@ fn records_longer_than_segments_are_counted_as_cut() {
     assert_eq!(stats.last_segment_samples, 500);
     assert_eq!(stats.triggers_cut, 3);
 }
+
+#[test]
+fn trigger_early_in_a_block_much_longer_than_the_ring_still_publishes() {
+    // Record di 100 campioni: il buffer ne tiene 400, il blocco 4000. Un solo fronte a 500,
+    // lontano dalla coda del blocco, deve comunque produrre il frame con il pretrigger (25).
+    let (zero, high) = (code(0.0), code(3.0));
+    let mut ch1 = vec![zero; 4000];
+    ch1[500..600].fill(high);
+    let block = h6022_core::Block {
+        first_sample: 0,
+        ch2: vec![zero; ch1.len()],
+        ch1,
+        breaks: vec![],
+    };
+    let source = Scripted {
+        blocks: [block].into(),
+    };
+    let mut cfg = config(TriggerMode::Normal, SampleRate(1));
+    cfg.record_length = 100;
+    let engine = Engine::start(Box::new(source), cfg).expect("avvio");
+    let rx = engine.subscribe();
+    let frame = rx
+        .recv_timeout(Duration::from_secs(2))
+        .expect("frame del fronte a 500");
+    engine.shutdown().unwrap();
+
+    assert_eq!(frame.trigger_sample, Some(500));
+    assert_eq!(frame.ch1.volts().samples.len(), 100);
+    assert_eq!(frame.ch1.codes().map(|(c, _)| c[25]), Some(high));
+}

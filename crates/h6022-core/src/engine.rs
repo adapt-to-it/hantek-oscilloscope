@@ -25,6 +25,8 @@ pub const ROLL_INTERVAL: Duration = Duration::from_millis(50);
 const MIN_FRAME_INTERVAL: Duration = Duration::from_millis(16);
 /// Il buffer circolare per canale contiene questo numero di record.
 const RING_RECORDS: usize = 4;
+/// Pezzo minimo con cui `feed` elabora un blocco: con record piccoli evita troppi giri.
+const FEED_CHUNK_MIN: usize = 4096;
 /// Coda di ogni iscritto: un ricevitore lento perde frame.
 const SUBSCRIBER_QUEUE: usize = 2;
 const RECORD_LENGTH_MIN: usize = 16;
@@ -387,20 +389,33 @@ impl Worker {
     }
 
     /// Campioni consecutivi: trigger, buffer e frame pronti. Restituisce i trigger trovati.
+    /// Un blocco USB può superare di molto il buffer: si elabora a pezzi, così i trigger dei
+    /// primi pezzi producono il frame prima che i loro campioni escano dal buffer.
     fn feed(&mut self, s1: &[u8], s2: &[u8]) -> usize {
-        let triggers = self.trigger.feed_codes(s1, s2, self.scales, self.received);
-        let cap = RING_RECORDS * self.config.record_length;
-        push_capped(&mut self.ring[0], s1, cap);
-        if !s2.is_empty() {
-            push_capped(&mut self.ring[1], s2, cap);
-        }
-        self.received += s1.len() as u64;
+        let chunk = self.config.record_length.max(FEED_CHUNK_MIN);
+        let cap = RING_RECORDS * chunk;
+        let mut found = 0;
+        let mut from = 0;
+        while from < s1.len() {
+            let to = (from + chunk).min(s1.len());
+            let part2 = if s2.is_empty() { s2 } else { &s2[from..to] };
+            let triggers =
+                self.trigger
+                    .feed_codes(&s1[from..to], part2, self.scales, self.received);
+            push_capped(&mut self.ring[0], &s1[from..to], cap);
+            if !part2.is_empty() {
+                push_capped(&mut self.ring[1], part2, cap);
+            }
+            self.received += (to - from) as u64;
 
-        if self.collects_triggers() {
-            self.pending.extend(triggers.iter().copied());
+            found += triggers.len();
+            if self.collects_triggers() {
+                self.pending.extend(triggers);
+            }
+            self.drain_pending(Instant::now());
+            from = to;
         }
-        self.drain_pending(Instant::now());
-        triggers.len()
+        found
     }
 
     /// Dopo un'interruzione i campioni precedenti non sono più contigui ai successivi:
