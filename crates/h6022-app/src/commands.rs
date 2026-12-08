@@ -9,7 +9,9 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
 use tauri::ipc::{Channel, InvokeResponseBody};
-use tauri::{AppHandle, Manager, State};
+#[cfg(desktop)]
+use tauri::Manager;
+use tauri::{AppHandle, State};
 
 use h6022_core::hardware::HardwareSource;
 use h6022_core::sim::SimulatedSource;
@@ -30,8 +32,12 @@ use h6022_server::tools::{begin_recording, record_summary_view, recording_view};
 use crate::remote::{self, RemoteTarget};
 use crate::state::{AppState, DownloadStatus, current_view, detach, install, spawn_idle};
 
-/// Intervallo minimo tra due frame inviati al display (circa 60 al secondo).
+/// Intervallo minimo tra due frame inviati al display: circa 60 al secondo su desktop, 30 su telefono,
+/// dove ogni frame passa dall'IPC della WebView e costa più del disegno.
+#[cfg(desktop)]
 pub const DISPLAY_INTERVAL_MS: u64 = 16;
+#[cfg(mobile)]
+pub const DISPLAY_INTERVAL_MS: u64 = 33;
 
 /// Serializza gli scambi di sorgente (connessione, simulatore, riprova, scollegamento): due scambi
 /// insieme lascerebbero un collegamento sostituito senza chiuderlo.
@@ -194,6 +200,12 @@ pub fn set_columns(state: State<'_, AppState>, columns: usize) {
     state.columns.store(columns, Ordering::Relaxed);
 }
 
+/// La finestra è visibile o no: nascosta, il display non riceve frame, l'acquisizione continua.
+#[tauri::command]
+pub fn set_display_visible(state: State<'_, AppState>, visible: bool) {
+    state.display_visible.store(visible, Ordering::Relaxed);
+}
+
 /// Avvia un thread che invia a `channel` ogni frame codificato con `h6022_view::trace::encode_display`.
 /// Se il motore viene sostituito, il thread segue quello nuovo; si ferma solo con una generazione più recente.
 #[tauri::command]
@@ -205,7 +217,8 @@ pub fn subscribe_display(state: State<'_, AppState>, channel: Channel<InvokeResp
     let view = state.view.clone();
     let tools = state.tools.clone();
     let columns = state.columns.clone();
-    thread::spawn(move || {
+    let visible = state.display_visible.clone();
+    let spawned = thread::Builder::new().name("h6022-display".into()).spawn(move || {
         let interval = Duration::from_millis(DISPLAY_INTERVAL_MS);
         let mut last = Instant::now() - interval;
         while current.load(Ordering::SeqCst) == generation {
@@ -224,6 +237,9 @@ pub fn subscribe_display(state: State<'_, AppState>, channel: Channel<InvokeResp
             while let Ok(newer) = frames.try_recv() {
                 frame = newer;
             }
+            if !visible.load(Ordering::Relaxed) {
+                continue;
+            }
             let wait = interval.saturating_sub(last.elapsed());
             if !wait.is_zero() {
                 thread::sleep(wait);
@@ -237,11 +253,14 @@ pub fn subscribe_display(state: State<'_, AppState>, channel: Channel<InvokeResp
             let math = math_trace(&frame, tool.math, settings.channels[0].volts_per_div);
             let viewport = settings.viewport(columns.load(Ordering::Relaxed));
             let bytes = encode_display(&frame, enabled, math.as_ref(), &viewport);
-            if channel.send(InvokeResponseBody::Raw(bytes)).is_err() {
+            if channel.send(display_body(bytes)).is_err() {
                 break;
             }
         }
     });
+    if let Err(e) = spawned {
+        eprintln!("display thread: {e}");
+    }
 }
 
 #[tauri::command]
@@ -666,6 +685,21 @@ fn ensure_not_recording(state: &AppState) -> Result<(), String> {
     Ok(())
 }
 
+/// Corpo del messaggio di un frame del display. Tauri consegna con un eval diretto il JSON sotto 8 KB e
+/// il binario sotto 1 KB; sopra passa da una fetch, che sul telefono costa quanto il disegno. Il frame
+/// va quindi come stringa base64 finché ci sta, altrimenti in binario.
+fn display_body(bytes: Vec<u8>) -> InvokeResponseBody {
+    use base64::Engine as _;
+    /// Soglia del JSON consegnato direttamente in tauri/src/ipc/channel.rs.
+    const DIRECT_JSON_MAX: usize = 8192;
+    if bytes.len().div_ceil(3) * 4 + 2 < DIRECT_JSON_MAX {
+        let text = base64::engine::general_purpose::STANDARD.encode(&bytes);
+        InvokeResponseBody::Json(format!("\"{text}\""))
+    } else {
+        InvokeResponseBody::Raw(bytes)
+    }
+}
+
 fn remote_target(state: &AppState) -> Result<RemoteTarget, String> {
     let link = state.link.lock().unwrap().clone();
     link.map(|l| l.target().clone())
@@ -798,5 +832,23 @@ mod tests {
         assert_eq!(json["remote"]["quotaUsed"], 1024);
         assert!(json["remote"]["quotaTotal"].is_null());
         assert!(json["remote"].get("quota_used").is_none());
+    }
+
+    #[test]
+    fn frame_piccolo_va_in_base64_grande_in_binario() {
+        use base64::Engine as _;
+        // 391 colonne, CH1, CH2 e M: il caso del telefono, sotto la soglia del JSON diretto.
+        let piccolo = vec![7u8; 36 + 3 * (8 + 391 * 4)];
+        match display_body(piccolo.clone()) {
+            InvokeResponseBody::Json(text) => {
+                assert!(text.len() < 8192);
+                let inner = text.trim_matches('"');
+                let back = base64::engine::general_purpose::STANDARD.decode(inner).unwrap();
+                assert_eq!(back, piccolo);
+            }
+            InvokeResponseBody::Raw(_) => panic!("atteso JSON"),
+        }
+        let grande = vec![7u8; 6200];
+        assert!(matches!(display_body(grande), InvokeResponseBody::Raw(_)));
     }
 }

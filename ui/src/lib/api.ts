@@ -26,9 +26,14 @@ export function setColumns(columns: number): Promise<void> {
   return invoke<void>('set_columns', { columns })
 }
 
-/** Riceve ogni frame del display codificato in binario (vedi crates/h6022-view/src/trace.rs). */
-export function subscribeDisplay(cb: (buf: ArrayBuffer) => void): Promise<void> {
-  const channel = new Channel<ArrayBuffer>()
+/** Con `false` il backend smette di inviare frame al display (finestra nascosta); l'acquisizione continua. */
+export function setDisplayVisible(visible: boolean): Promise<void> {
+  return invoke<void>('set_display_visible', { visible })
+}
+
+/** Riceve ogni frame del display codificato (vedi crates/h6022-view/src/trace.rs): in binario, o in base64 se piccolo. */
+export function subscribeDisplay(cb: (message: ArrayBuffer | string) => void): Promise<void> {
+  const channel = new Channel<ArrayBuffer | string>()
   channel.onmessage = cb
   return invoke<void>('subscribe_display', { channel })
 }

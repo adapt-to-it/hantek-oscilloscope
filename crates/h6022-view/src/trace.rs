@@ -8,8 +8,11 @@
 //! - u8 `channels`: bit 0 = CH1 presente, bit 1 = CH2 presente, bit 2 = traccia M presente
 //! - u16 `columns`
 //!
-//! Seguono, per ogni traccia presente in ordine CH1, CH2, M: `columns` f32 dei minimi,
-//! poi `columns` f32 dei massimi. Una colonna senza dati vale NaN.
+//! Seguono, per ogni traccia presente in ordine CH1, CH2, M: f32 `lo`, f32 `step`, poi `columns`
+//! u16 dei minimi e `columns` u16 dei massimi. Il valore è `lo + codice·step`; il codice
+//! `NO_DATA` indica una colonna senza dati. Con 16 bit su tutta l'escursione della traccia
+//! l'errore resta sotto 1/131068 dell'escursione, molto sotto un codice dell'ADC a 8 bit,
+//! e il frame occupa la metà: sul telefono resta sotto la soglia di consegna diretta di Tauri.
 
 use std::ops::Range;
 
@@ -17,6 +20,10 @@ use h6022_core::{ChannelSamples, Frame};
 use h6022_dsp::Waveform;
 
 pub const HEADER_LEN: usize = 36;
+/// Codice di una colonna senza dati.
+pub const NO_DATA: u16 = u16::MAX;
+/// Byte di `lo` e `step` all'inizio di ogni traccia.
+pub const TRACE_HEADER_LEN: usize = 8;
 /// Colonne massime accettate da `encode_display`.
 pub const MAX_COLUMNS: usize = 8192;
 
@@ -121,7 +128,7 @@ pub fn encode_display(
     let mask = u8::from(enabled[0])
         | (u8::from(enabled[1] && frame.ch2.is_some()) << 1)
         | (u8::from(math.is_some()) << 2);
-    let mut out = Vec::with_capacity(HEADER_LEN + traces * view.columns * 8);
+    let mut out = Vec::with_capacity(HEADER_LEN + traces * (TRACE_HEADER_LEN + view.columns * 4));
     out.extend_from_slice(&frame.sequence.to_le_bytes());
     out.extend_from_slice(&view.t_start.to_le_bytes());
     out.extend_from_slice(&view.t_end.to_le_bytes());
@@ -134,11 +141,55 @@ pub fn encode_display(
         .map(|ch| channel_columns(ch, &view))
         .chain(math.map(|wave| columns(wave, &view)));
     for trace in traces {
-        for v in trace.min.iter().chain(&trace.max) {
-            out.extend_from_slice(&v.to_le_bytes());
-        }
+        push_quantized(&mut out, &trace);
     }
     out
+}
+
+/// Scrive `lo`, `step` e i codici u16 di minimi e massimi. I valori non finiti diventano `NO_DATA`.
+fn push_quantized(out: &mut Vec<u8>, trace: &ColumnTrace) {
+    let values = || trace.min.iter().chain(&trace.max).copied();
+    let finite = || values().filter(|v| v.is_finite());
+    let lo = finite().fold(f32::INFINITY, f32::min);
+    let hi = finite().fold(f32::NEG_INFINITY, f32::max);
+    let top = f32::from(NO_DATA - 1);
+    let (lo, step) = match (lo.is_finite(), hi > lo) {
+        (true, true) => (lo, (hi - lo) / top),
+        (true, false) => (lo, 0.0),
+        _ => (0.0, 0.0),
+    };
+    out.extend_from_slice(&lo.to_le_bytes());
+    out.extend_from_slice(&step.to_le_bytes());
+    for v in values() {
+        let code = if !v.is_finite() {
+            NO_DATA
+        } else if step == 0.0 {
+            0
+        } else {
+            ((v - lo) / step).round().clamp(0.0, top) as u16
+        };
+        out.extend_from_slice(&code.to_le_bytes());
+    }
+}
+
+/// Decodifica una traccia scritta da `push_quantized`.
+#[cfg(test)]
+fn read_quantized(bytes: &[u8], columns: usize) -> Option<ColumnTrace> {
+    let need = TRACE_HEADER_LEN + columns * 4;
+    let bytes = bytes.get(..need)?;
+    let f = |i: usize| f32::from_le_bytes(bytes[i..i + 4].try_into().unwrap());
+    let (lo, step) = (f(0), f(4));
+    let value = |c: usize| {
+        let i = TRACE_HEADER_LEN + c * 2;
+        match u16::from_le_bytes([bytes[i], bytes[i + 1]]) {
+            NO_DATA => f32::NAN,
+            code => lo + f32::from(code) * step,
+        }
+    };
+    Some(ColumnTrace {
+        min: (0..columns).map(value).collect(),
+        max: (columns..2 * columns).map(value).collect(),
+    })
 }
 
 #[cfg(test)]
@@ -238,8 +289,39 @@ mod tests {
         }
     }
 
-    fn valore_f32(out: &[u8], offset: usize) -> f32 {
-        f32::from_le_bytes(out[offset..offset + 4].try_into().unwrap())
+    #[test]
+    fn quantizzazione_conserva_valori_e_colonne_vuote() {
+        let trace = ColumnTrace {
+            min: vec![-2.5, f32::NAN, 0.0391, 3.1],
+            max: vec![-1.0, f32::NAN, f32::INFINITY, 4.9],
+        };
+        let mut out = Vec::new();
+        push_quantized(&mut out, &trace);
+        assert_eq!(out.len(), TRACE_HEADER_LEN + 4 * 4);
+        let back = read_quantized(&out, 4).unwrap();
+        let tolleranza = (4.9 - -2.5) / f32::from(NO_DATA - 1);
+        for (a, b) in trace.min.iter().chain(&trace.max).zip(back.min.iter().chain(&back.max)) {
+            if a.is_finite() {
+                assert!((a - b).abs() <= tolleranza, "{a} -> {b}");
+            } else {
+                assert!(b.is_nan(), "{a} -> {b}");
+            }
+        }
+    }
+
+    #[test]
+    fn quantizzazione_di_traccia_costante_o_vuota() {
+        for (valore, atteso) in [(1.25_f32, 1.25_f32), (f32::NAN, f32::NAN)] {
+            let trace = ColumnTrace {
+                min: vec![valore; 3],
+                max: vec![valore; 3],
+            };
+            let mut out = Vec::new();
+            push_quantized(&mut out, &trace);
+            let back = read_quantized(&out, 3).unwrap();
+            let bits = |v: &[f32]| v.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
+            assert_eq!(bits(&back.max), bits(&[atteso; 3]));
+        }
     }
 
     #[test]
@@ -267,12 +349,14 @@ mod tests {
             columns: 1,
         };
         let out = encode_display(&f, [true, true], Some(&m), &view);
-        // Header di 36 byte, poi min e max (1 colonna) per CH1, CH2 e M.
-        assert_eq!(out.len(), HEADER_LEN + 3 * 2 * 4);
-        assert_eq!(valore_f32(&out, HEADER_LEN), 1.0);
-        assert_eq!(valore_f32(&out, HEADER_LEN + 8), 2.0);
-        assert_eq!(valore_f32(&out, HEADER_LEN + 16), 5.0);
-        assert_eq!(valore_f32(&out, HEADER_LEN + 20), 5.0);
+        // Header di 36 byte, poi per CH1, CH2 e M: lo, step e min e max (1 colonna).
+        let traccia = TRACE_HEADER_LEN + 2 * 2;
+        assert_eq!(out.len(), HEADER_LEN + 3 * traccia);
+        let leggi = |k: usize| read_quantized(&out[HEADER_LEN + k * traccia..], 1).unwrap();
+        assert_eq!(leggi(0).min, vec![1.0]);
+        assert_eq!(leggi(1).min, vec![2.0]);
+        assert_eq!(leggi(2).min, vec![5.0]);
+        assert_eq!(leggi(2).max, vec![5.0]);
     }
 
     #[test]
@@ -286,6 +370,7 @@ mod tests {
         };
         let out = encode_display(&f, [true, false], Some(&m), &view);
         assert_eq!(out[33], 0b101);
-        assert_eq!(valore_f32(&out, HEADER_LEN + 8), 5.0);
+        let traccia = TRACE_HEADER_LEN + 2 * 2;
+        assert_eq!(read_quantized(&out[HEADER_LEN + traccia..], 1).unwrap().min, vec![5.0]);
     }
 }

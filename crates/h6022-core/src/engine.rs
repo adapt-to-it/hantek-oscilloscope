@@ -52,7 +52,10 @@ impl Engine {
         }));
         let (commands, inbox) = mpsc::channel();
         let worker = Worker::new(source, config, inbox, Arc::clone(&shared));
-        let thread = thread::spawn(move || worker.run());
+        let thread = thread::Builder::new()
+            .name("h6022-engine".into())
+            .spawn(move || worker.run())
+            .map_err(|e| CoreError::Device(h6022_usb::Error::Usb(format!("engine thread: {e}"))))?;
         Ok(EngineHandle {
             shared,
             commands,

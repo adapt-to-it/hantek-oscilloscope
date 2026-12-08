@@ -2,7 +2,7 @@
 
 use std::net::SocketAddr;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, AtomicUsize};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
@@ -65,6 +65,8 @@ pub struct AppState {
     pub tools: Arc<Mutex<ToolSettings>>,
     /// Colonne del display chieste dal frontend.
     pub columns: Arc<AtomicUsize>,
+    /// Falso con la finestra nascosta (app in background): il thread del display scarta i frame invece di inviarli.
+    pub display_visible: Arc<AtomicBool>,
     /// Cresce a ogni `subscribe_display`: il thread di invio di una sottoscrizione vecchia si ferma.
     pub display_generation: Arc<AtomicU64>,
     /// Modo di trigger da ripristinare con Run dopo un Single.

@@ -1,9 +1,16 @@
 import { describe, expect, it } from 'vitest'
 import { decodeDisplay } from './frame'
 
-/** Costruisce un frame nel formato di encode_display: header di 36 byte e poi i float f32. */
+/** Passo di quantizzazione dei frame di prova: potenza di due, così i valori dei test tornano esatti. */
+const STEP = 1 / 1024
+
+/**
+ * Costruisce un frame nel formato di encode_display: header di 36 byte, poi per ogni traccia
+ * f32 lo, f32 step e i codici u16 di minimi e massimi. `floats` elenca min e max traccia per traccia.
+ */
 function build(mask: number, columns: number, floats: number[], sequence = 7n): ArrayBuffer {
-  const buf = new ArrayBuffer(36 + floats.length * 4)
+  const traces = floats.length / (2 * columns)
+  const buf = new ArrayBuffer(36 + traces * (8 + columns * 4))
   const view = new DataView(buf)
   view.setBigUint64(0, sequence, true)
   view.setFloat64(8, -0.001, true)
@@ -12,8 +19,23 @@ function build(mask: number, columns: number, floats: number[], sequence = 7n): 
   view.setUint8(32, 1)
   view.setUint8(33, mask)
   view.setUint16(34, columns, true)
-  floats.forEach((f, i) => view.setFloat32(36 + i * 4, f, true))
+  let offset = 36
+  for (let t = 0; t < traces; t++) {
+    const values = floats.slice(t * 2 * columns, (t + 1) * 2 * columns)
+    const lo = Math.min(...values.filter((v) => !Number.isNaN(v)), 0)
+    view.setFloat32(offset, lo, true)
+    view.setFloat32(offset + 4, STEP, true)
+    offset += 8
+    for (const v of values) {
+      view.setUint16(offset, Number.isNaN(v) ? 0xffff : Math.round((v - lo) / STEP), true)
+      offset += 2
+    }
+  }
   return buf
+}
+
+function toBase64(buf: ArrayBuffer): string {
+  return btoa(String.fromCharCode(...new Uint8Array(buf)))
 }
 
 describe('decodeDisplay', () => {
@@ -96,8 +118,27 @@ describe('decodeDisplay', () => {
 
   it('lancia Error se il buffer è troncato rispetto alla traccia M dichiarata', () => {
     const full = build(7, 2, [-1, 0.5, 1, 2, 3, 4, 5, 6, 10, 11, 12, 13])
-    const truncated = full.slice(0, full.byteLength - 4)
+    const truncated = full.slice(0, full.byteLength - 2)
     expect(() => decodeDisplay(truncated)).toThrow(Error)
+  })
+
+  it('decodifica lo stesso frame ricevuto come stringa base64', () => {
+    const buf = build(7, 2, [-1, 0.5, 1, 2, 3, 4, 5, NaN, 10, 11, 12, 13])
+    expect(decodeDisplay(toBase64(buf))).toEqual(decodeDisplay(buf))
+  })
+
+  it('ricostruisce i valori come lo + codice·step', () => {
+    const buf = new ArrayBuffer(36 + 8 + 4)
+    const view = new DataView(buf)
+    view.setUint8(33, 1)
+    view.setUint16(34, 1, true)
+    view.setFloat32(36, -2.5, true)
+    view.setFloat32(40, 0.25, true)
+    view.setUint16(44, 3, true)
+    view.setUint16(46, 30, true)
+    const ch1 = decodeDisplay(buf).traces[0]!
+    expect(ch1.min[0]).toBe(-1.75)
+    expect(ch1.max[0]).toBe(5)
   })
 
   it('lancia Error se il buffer è più corto dell\'header', () => {

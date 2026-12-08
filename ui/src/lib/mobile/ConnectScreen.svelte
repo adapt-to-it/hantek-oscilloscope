@@ -1,6 +1,6 @@
 <script lang="ts">
   // Schermata di collegamento, mostrata quando non c'è una sorgente. Stessa logica del modulo RemoteModal, senza chiusura.
-  import { connectRemote, useSimulator } from '../api'
+  import { connectRemote, retryDevice, useSimulator } from '../api'
   import { tr as trShell } from '../i18n/msg/shell'
   import { tr } from '../i18n/msg/mobile'
   import { loadTarget, parseTarget, saveTarget } from '../shell/remote'
@@ -37,12 +37,14 @@
     }
   }
 
-  async function trySimulator() {
+  // Simulatore o Hantek sulla porta USB del telefono (OTG): Android chiede il permesso per il dispositivo,
+  // e di nuovo dopo il caricamento del firmware, quando l'Hantek si ripresenta con un altro VID.
+  async function useLocal(open: () => Promise<void>) {
     if (pending) return
     formError = null
     pending = true
     try {
-      await useSimulator()
+      await open()
     } catch (err) {
       formError = String(err)
     } finally {
@@ -91,7 +93,16 @@
       </button>
     </form>
 
-    <button class="try" type="button" disabled={pending} onclick={trySimulator}>
+    <button class="try" type="button" disabled={pending} onclick={() => useLocal(retryDevice)}>
+      <span class="d usb" aria-hidden="true"></span>
+      <div>
+        <b>{tr('connectUsb')}</b>
+        <small>{tr('connectUsbNote')}</small>
+      </div>
+      <span class="go" aria-hidden="true">›</span>
+    </button>
+
+    <button class="try" type="button" disabled={pending} onclick={() => useLocal(useSimulator)}>
       <span class="d" aria-hidden="true"></span>
       <div>
         <b>{tr('connectTry')}</b>
@@ -229,6 +240,9 @@
     border-radius: 50%;
     flex: none;
     background: #8ab4ff;
+  }
+  .try .d.usb {
+    background: #3fd68a;
   }
   .try b {
     display: block;
