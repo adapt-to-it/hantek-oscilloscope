@@ -24,7 +24,7 @@
   import SpectrumView from './lib/spectrum/SpectrumView.svelte'
   import XyView from './lib/xy/XyView.svelte'
   import DecoderStrip from './lib/decoder/DecoderStrip.svelte'
-  import { channelLabel, defaultDecoder } from './lib/shell/controls/decoder'
+  import { channelLabel, loadDecoder, saveDecoder } from './lib/shell/controls/decoder'
   import MeasureGrid from './lib/measures/MeasureGrid.svelte'
   import { MeasureHistory } from './lib/measures/history'
   import { formatHz } from './lib/shell/format'
@@ -87,7 +87,8 @@
   let display = $state<DisplayOptions>({ mode: 'time', window: 'flatTop', logFrequency: false, persistence: false, cursors: 'off', cursorChannel: 0 })
   let spectrum = $state<SpectrumData | null>(null)
   let xy = $state<XyData | null>(null)
-  let decoder = $state<DecoderSettings>(defaultDecoder())
+  // Il decoder riparte com'era all'ultima sessione: protocollo, parametri e acceso o spento.
+  let decoder = $state<DecoderSettings>(loadDecoder())
   let recording = $state<RecordingView | null>(null)
   let decoded = $state<DecodeView | null>(null)
   let decodeError = $state<string | null>(null)
@@ -267,6 +268,7 @@
 
   function applyDecoder(next: DecoderSettings) {
     decoder = next
+    saveDecoder(next)
     if (!next.enabled) {
       decoded = null
       decodeError = null

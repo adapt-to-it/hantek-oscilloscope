@@ -9,6 +9,7 @@
   import RemoteModal from '../shell/RemoteModal.svelte'
   import RecordingsPanel from '../shell/RecordingsPanel.svelte'
   import { tr as trShell } from '../i18n/msg/shell'
+  import { DOWNLOAD_ATTEMPTS } from '../shell/remote'
   import { tr } from '../i18n/msg/mobile'
   import { backendText } from '../i18n/msg/rust'
   import { LOCALES, LOCALE_NAMES, getLocale, setLocale, type Locale } from '../i18n/i18n.svelte'
@@ -37,6 +38,7 @@
     if (!d) return null
     if (d.error) return { error: true, text: tr('downloadFailed', { name: d.name, error: backendText(d.error) }) }
     const pct = d.total > 0 ? Math.min(100, Math.floor((d.done * 100) / d.total)) : 0
+    if (d.attempt > 1) return { error: false, text: tr('downloadRetrying', { name: d.name, pct, attempt: d.attempt, max: DOWNLOAD_ATTEMPTS }) }
     return { error: false, text: tr('downloadProgress', { name: d.name, pct }) }
   })
 

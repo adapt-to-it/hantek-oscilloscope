@@ -81,6 +81,7 @@ export const tr = translator({
     close: 'Chiudi',
     recordingsLoading: 'Caricamento…',
     downloadPct: 'Scarico {pct} %',
+    downloadRetry: 'Scarico {pct} % · tentativo {attempt}/{max}',
   },
   en: {
     langLabel: 'Language',
@@ -161,6 +162,7 @@ export const tr = translator({
     close: 'Close',
     recordingsLoading: 'Loading…',
     downloadPct: 'Download {pct} %',
+    downloadRetry: 'Download {pct} % · attempt {attempt}/{max}',
   },
   fr: {
     langLabel: 'Langue',
@@ -241,6 +243,7 @@ export const tr = translator({
     close: 'Fermer',
     recordingsLoading: 'Chargement…',
     downloadPct: 'Téléchargement {pct} %',
+    downloadRetry: 'Téléchargement {pct} % · tentative {attempt}/{max}',
   },
   es: {
     langLabel: 'Idioma',
@@ -321,6 +324,7 @@ export const tr = translator({
     close: 'Cerrar',
     recordingsLoading: 'Cargando…',
     downloadPct: 'Descarga {pct} %',
+    downloadRetry: 'Descarga {pct} % · intento {attempt}/{max}',
   },
   de: {
     langLabel: 'Sprache',
@@ -401,5 +405,6 @@ export const tr = translator({
     close: 'Schließen',
     recordingsLoading: 'Laden…',
     downloadPct: 'Download {pct} %',
+    downloadRetry: 'Download {pct} % · Versuch {attempt}/{max}',
   },
 })

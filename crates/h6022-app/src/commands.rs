@@ -431,12 +431,12 @@ fn finish_remote_recording(
     // L'utente vede il file sul suo computer, non il nome temporaneo sul server.
     summary.path = dest.display().to_string();
     let download = state.download.clone();
-    set_download(&download, &name, 0, bytes, None);
+    set_download(&download, &name, 0, bytes, 1, None);
     thread::spawn(move || {
         let slot = download.clone();
         let progress_name = name.clone();
-        let progress = move |done: u64, total: u64| {
-            set_download(&slot, &progress_name, done, total, None);
+        let progress = move |done: u64, total: u64, attempt: u32| {
+            set_download(&slot, &progress_name, done, total, attempt, None);
         };
         let outcome = remote::download(&target, &name, &dest, Some(sha256.as_str()), &progress)
             .and_then(|_| {
@@ -445,7 +445,7 @@ fn finish_remote_recording(
                 let mut sidecar_dest = dest.clone().into_os_string();
                 sidecar_dest.push(".json");
                 let has_sidecar =
-                    remote::download(&target, &sidecar, sidecar_dest.as_ref(), None, &|_, _| {})
+                    remote::download(&target, &sidecar, sidecar_dest.as_ref(), None, &|_, _, _| {})
                         .is_ok();
                 if keep {
                     return Ok(());
@@ -457,7 +457,7 @@ fn finish_remote_recording(
             });
         match outcome {
             Ok(()) => {
-                set_download(&download, &name, bytes, bytes, None);
+                set_download(&download, &name, bytes, bytes, 1, None);
                 // Il 100 % resta visibile per poco, poi il badge sparisce.
                 thread::sleep(DOWNLOAD_BADGE_HOLD);
                 clear_finished_download(&download);
@@ -629,7 +629,7 @@ pub fn download_recording(
 ) -> Result<String, String> {
     let target = remote_target(&state)?;
     let dest = download_dir(&app)?.join(&name);
-    remote::download(&target, &name, &dest, None, &|_, _| {})?;
+    remote::download(&target, &name, &dest, None, &|_, _, _| {})?;
     Ok(dest.display().to_string())
 }
 
@@ -714,12 +714,14 @@ fn set_download(
     name: &str,
     done: u64,
     total: u64,
+    attempt: u32,
     error: Option<String>,
 ) {
     *slot.lock().unwrap() = Some(DownloadStatus {
         name: name.to_string(),
         done,
         total,
+        attempt,
         error,
     });
 }
@@ -748,13 +750,13 @@ mod tests {
     #[test]
     fn badge_del_download_sparisce_solo_a_download_finito_o_fallito() {
         let slot = Mutex::new(None);
-        set_download(&slot, "a.npy", 10, 100, None);
+        set_download(&slot, "a.npy", 10, 100, 1, None);
         clear_finished_download(&slot);
         assert!(slot.lock().unwrap().is_some(), "in corso: resta");
-        set_download(&slot, "a.npy", 100, 100, None);
+        set_download(&slot, "a.npy", 100, 100, 1, None);
         clear_finished_download(&slot);
         assert!(slot.lock().unwrap().is_none(), "finito: sparisce");
-        set_download(&slot, "a.npy", 10, 100, Some("collegamento perso".into()));
+        set_download(&slot, "a.npy", 10, 100, 1, Some("collegamento perso".into()));
         clear_finished_download(&slot);
         assert!(slot.lock().unwrap().is_none(), "fallito: sparisce");
     }

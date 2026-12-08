@@ -52,6 +52,44 @@ export function defaultDecoder(): DecoderSettings {
   }
 }
 
+const STORAGE_KEY = 'h6022.decoder'
+
+/** Impostazioni del decoder dell'ultima sessione, o quelle predefinite. Si tengono solo i campi
+ *  noti con un valore semplice (numero, testo, booleano o null); un protocollo sconosciuto riporta
+ *  ai valori predefiniti. */
+export function loadDecoder(): DecoderSettings {
+  const base = defaultDecoder()
+  let saved: unknown
+  try {
+    const raw = globalThis.localStorage?.getItem(STORAGE_KEY)
+    if (!raw) return base
+    saved = JSON.parse(raw)
+  } catch {
+    // localStorage non disponibile o contenuto non valido: si parte dai valori predefiniti.
+    return base
+  }
+  if (!saved || typeof saved !== 'object') return base
+  const { enabled, params } = saved as { enabled?: unknown; params?: unknown }
+  if (!params || typeof params !== 'object') return base
+  const stored = params as Record<string, unknown>
+  if (!PROTOCOLS.some((p) => p.value === stored.protocol)) return base
+  const merged: Record<string, unknown> = { ...base.params }
+  for (const key of Object.keys(merged)) {
+    const value = stored[key]
+    if (value === null || ['number', 'string', 'boolean'].includes(typeof value)) merged[key] = value
+  }
+  return { enabled: enabled === true, params: merged as unknown as DecodeParams }
+}
+
+/** Salva le impostazioni del decoder per la prossima sessione. */
+export function saveDecoder(settings: DecoderSettings): void {
+  try {
+    globalThis.localStorage?.setItem(STORAGE_KEY, JSON.stringify(settings))
+  } catch {
+    // localStorage pieno o non disponibile: le impostazioni valgono solo per questa sessione.
+  }
+}
+
 /** Passa alla velocità successiva o precedente in lista, partendo da quella più vicina a `current`. */
 export function stepBaud(current: number, dir: 1 | -1): number {
   let nearest = 0

@@ -28,6 +28,8 @@ type Download = NonNullable<Status['download']>
 
 const STORAGE_KEY = 'h6022.remote'
 const DEFAULT_PORT = 6022
+/** Come `DOWNLOAD_ATTEMPTS` in remote.rs. */
+export const DOWNLOAD_ATTEMPTS = 10
 
 /** Chip del dispositivo: nome, etichetta e colore. `null` finché non arriva lo stato. */
 export function deviceChip(status: Status | null): DeviceChip {
@@ -93,5 +95,6 @@ export function saveTarget(form: RemoteForm): void {
 export function downloadLabel(download: Download): string {
   if (download.error) return download.error
   const pct = download.total > 0 ? Math.min(100, Math.max(0, Math.floor((download.done * 100) / download.total))) : 0
+  if (download.attempt > 1) return tr('downloadRetry', { pct, attempt: download.attempt, max: DOWNLOAD_ATTEMPTS })
   return tr('downloadPct', { pct })
 }

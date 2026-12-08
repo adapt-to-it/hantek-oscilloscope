@@ -171,9 +171,38 @@
     return Number((Math.round(v / step) * step).toPrecision(12))
   }
 
+  // Suggerimento sotto il grafico: sparisce dopo il primo trascinamento, ricordato tra le sessioni,
+  // e quando il grafico è troppo basso (telefono in orizzontale) perché coprirebbe le tracce.
+  const HINT_MIN_HEIGHT = 220
+  function hintSeen(key: string): boolean {
+    try {
+      return globalThis.localStorage?.getItem(key) === '1'
+    } catch {
+      return false
+    }
+  }
+  function markHintSeen(key: string): void {
+    try {
+      globalThis.localStorage?.setItem(key, '1')
+    } catch {
+      // Senza localStorage il suggerimento torna alla prossima sessione.
+    }
+  }
+  let dragLearned = $state(hintSeen('h6022.hint.drag'))
+  let cursorsLearned = $state(hintSeen('h6022.hint.cursors'))
+  let hint = $derived.by(() => {
+    if (height < HINT_MIN_HEIGHT) return null
+    if (display.cursors === 'off') return dragLearned ? null : tr('dragHint')
+    return cursorsLearned ? null : tr('dragHintCursors')
+  })
+
   function startDrag(e: PointerEvent, d: Drag): void {
     e.preventDefault()
     drag = d
+    if (!dragLearned) {
+      dragLearned = true
+      markHintSeen('h6022.hint.drag')
+    }
     const el = e.currentTarget as HTMLElement
     el.setPointerCapture(e.pointerId)
   }
@@ -214,6 +243,10 @@
   function startCursorDrag(e: PointerEvent, key: CursorKey): void {
     e.preventDefault()
     cursorDrag = key
+    if (!cursorsLearned) {
+      cursorsLearned = true
+      markHintSeen('h6022.hint.cursors')
+    }
     const el = e.currentTarget as HTMLElement
     el.setPointerCapture(e.pointerId)
   }
@@ -443,7 +476,9 @@
         </div>
       {/if}
 
-      <div style="position:absolute;left:36px;bottom:10px;font-size:12px;color:#7f8996">{display.cursors === 'off' ? tr('dragHint') : tr('dragHintCursors')}</div>
+      {#if hint}
+        <div style="position:absolute;left:36px;bottom:10px;font-size:12px;color:#7f8996;pointer-events:none">{hint}</div>
+      {/if}
     {:else}
       <div style="position:absolute;left:0;top:0;right:0;bottom:0;background:#06080af2;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;text-align:center;padding:24px">
         <div style="font-size:18px;font-weight:600">{tr('waitingData')}</div>

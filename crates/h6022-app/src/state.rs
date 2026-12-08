@@ -34,6 +34,8 @@ pub struct DownloadStatus {
     pub name: String,
     pub done: u64,
     pub total: u64,
+    /// Tentativo in corso, da 1: dopo una connessione caduta lo scaricamento riprende.
+    pub attempt: u32,
     pub error: Option<String>,
 }
 
