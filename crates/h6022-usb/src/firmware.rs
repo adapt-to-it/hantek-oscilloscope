@@ -3,10 +3,20 @@
 use crate::Result;
 use crate::ihex::{self, HexRecord};
 use crate::transport::Transport;
-use crate::types::{CPUCS_ADDR, req};
+use crate::types::{CPUCS_ADDR, Model, req};
 
 /// Firmware DSO6022BE compilato da `firmware/dso6022be`.
 pub const DSO6022BE_HEX: &str = include_str!("../../../firmware/dso6022be/dso6022be-firmware.hex");
+/// Firmware DSO6022BL compilato da `firmware/dso6022bl`: stesso codice, pin diversi.
+pub const DSO6022BL_HEX: &str = include_str!("../../../firmware/dso6022bl/dso6022bl-firmware.hex");
+
+/// Firmware incorporato per il modello.
+pub fn hex_for(model: Model) -> &'static str {
+    match model {
+        Model::Dso6022Be => DSO6022BE_HEX,
+        Model::Dso6022Bl => DSO6022BL_HEX,
+    }
+}
 
 /// Massimo di byte per trasferimento di scrittura RAM.
 const MAX_TRANSFER: usize = 1024;
@@ -114,19 +124,45 @@ mod tests {
 
     #[test]
     fn real_firmware_parses() {
-        assert!(ihex::parse(DSO6022BE_HEX).is_ok());
+        for model in Model::ALL {
+            assert!(ihex::parse(hex_for(model)).is_ok(), "{model:?}");
+        }
     }
 
     #[test]
     fn real_firmware_halts_then_runs_cpu() {
-        let rec = Recorder::default();
-        upload(&rec, DSO6022BE_HEX).unwrap();
-        let calls = rec.calls.borrow();
-        assert_eq!(
-            calls.first(),
-            Some(&(req::FIRMWARE, CPUCS_ADDR, 0, vec![1]))
-        );
-        assert_eq!(calls.last(), Some(&(req::FIRMWARE, CPUCS_ADDR, 0, vec![0])));
+        for model in Model::ALL {
+            let rec = Recorder::default();
+            upload(&rec, hex_for(model)).unwrap();
+            let calls = rec.calls.borrow();
+            assert_eq!(
+                calls.first(),
+                Some(&(req::FIRMWARE, CPUCS_ADDR, 0, vec![1]))
+            );
+            assert_eq!(calls.last(), Some(&(req::FIRMWARE, CPUCS_ADDR, 0, vec![0])));
+        }
+    }
+
+    /// Il descrittore USB porta il PID del modello: dopo il caricamento il dispositivo
+    /// si rienumera con `VID_FIRMWARE` e lo stesso PID, byte-swapped nel descrittore.
+    #[test]
+    fn each_firmware_declares_its_product_id() {
+        let image = |model: Model| -> Vec<u8> {
+            let mut ram = vec![0u8; 0x4000];
+            for r in ihex::parse(hex_for(model)).unwrap() {
+                let a = r.address as usize;
+                ram[a..a + r.data.len()].copy_from_slice(&r.data);
+            }
+            ram
+        };
+        let contains = |ram: &[u8], pid: u16| {
+            ram.windows(4)
+                .any(|w| w == [0xb5, 0x04, pid as u8, (pid >> 8) as u8])
+        };
+        let be = image(Model::Dso6022Be);
+        let bl = image(Model::Dso6022Bl);
+        assert!(contains(&be, crate::PID_6022BE) && !contains(&be, crate::PID_6022BL));
+        assert!(contains(&bl, crate::PID_6022BL) && !contains(&bl, crate::PID_6022BE));
     }
 
     #[test]

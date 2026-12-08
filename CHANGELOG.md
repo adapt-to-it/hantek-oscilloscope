@@ -3,6 +3,15 @@
 Changes in each release of Hantek Oscilloscope. The installers are on the
 [Releases](https://github.com/adapt-to-it/hantek-oscilloscope/releases) page.
 
+## Unreleased
+
+### Added
+- Hantek 6022BL, in testing (#17). The device is found with USB ID `04b4:602a` and gets its own
+  firmware, built from the same source as the 6022BE one with the 6022BL pin assignments for
+  the voltage ranges, AC/DC coupling and calibration output, as in Hantek6022API. `h6022 info`
+  prints the model. The Linux udev rule covers the 6022BL. Oscilloscope mode only: the logic
+  analyzer is not supported.
+
 ## 0.2.9
 
 ### Added

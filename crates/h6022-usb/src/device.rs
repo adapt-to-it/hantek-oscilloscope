@@ -1,17 +1,17 @@
-//! Comandi di alto livello per l'Hantek 6022BE.
+//! Comandi di alto livello per l'Hantek 6022BE e 6022BL.
 
 use std::thread;
 use std::time::{Duration, Instant};
 
 use crate::calibration::Calibration;
-use crate::firmware::{self, DSO6022BE_HEX};
+use crate::firmware;
 use crate::nusb_transport::{self, NusbTransport};
 use crate::stream::{Stream, StreamConfig};
 use crate::transport::{BulkSource, Transport};
 use crate::types::{
     BULK_EP_IN, CALIBRATION_EEPROM_LEN, CALIBRATION_EEPROM_OFFSET, Channel, ChannelMode, Coupling,
-    FIRMWARE_VERSION, FirmwareInfo, PID_6022BE, SampleRate, VID_FIRMWARE, VID_NO_FIRMWARE,
-    VoltageRange, req,
+    FIRMWARE_VERSION, FirmwareInfo, Model, SampleRate, VID_FIRMWARE, VID_NO_FIRMWARE, VoltageRange,
+    req,
 };
 use crate::{Error, Result};
 
@@ -31,6 +31,7 @@ pub struct AcquisitionConfig {
 
 pub struct Hantek6022<T: Transport = NusbTransport> {
     transport: T,
+    model: Model,
     firmware_version: u16,
     calibration: Calibration,
     config: AcquisitionConfig,
@@ -49,40 +50,54 @@ impl Hantek6022<NusbTransport> {
     /// In quel caso `open` prova un reset della porta USB e, se non basta, ricarica il firmware:
     /// la richiesta 0xA0 la gestisce il core del FX2, non il firmware.
     /// Se il dispositivo esegue un'altra versione del firmware, `open` carica quella incorporata.
+    ///
+    /// Cerca prima un modello con il firmware già caricato, poi uno senza firmware,
+    /// nell'ordine di `Model::ALL`.
     pub fn open_with_timeout(renumeration_timeout: Duration) -> Result<Self> {
-        if !nusb_transport::list(VID_FIRMWARE, PID_6022BE)?.is_empty() {
-            let first = match open_firmware_device() {
+        if let Some(model) = find_model(VID_FIRMWARE)? {
+            let first = match open_firmware_device(model) {
                 Ok(dev) if dev.firmware_version() == FIRMWARE_VERSION => return Ok(dev),
                 Ok(dev) => {
                     drop(dev);
-                    return reload_firmware(VID_FIRMWARE, renumeration_timeout);
+                    return reload_firmware(model, VID_FIRMWARE, renumeration_timeout);
                 }
                 Err(e) => e,
             };
-            if let Ok(dev) = recover_by_reset() {
+            if let Ok(dev) = recover_by_reset(model) {
                 return Ok(dev);
             }
-            return reload_firmware(VID_FIRMWARE, renumeration_timeout).map_err(|_| first);
+            return reload_firmware(model, VID_FIRMWARE, renumeration_timeout).map_err(|_| first);
         }
 
-        // Senza firmware: `open` restituisce `NotFound` se manca anche questo dispositivo.
-        reload_firmware(VID_NO_FIRMWARE, renumeration_timeout)
+        let model = find_model(VID_NO_FIRMWARE)?.ok_or(Error::NotFound)?;
+        reload_firmware(model, VID_NO_FIRMWARE, renumeration_timeout)
     }
 }
 
-/// Reset della porta, poi un nuovo tentativo di apertura.
-fn recover_by_reset() -> Result<Hantek6022<NusbTransport>> {
-    nusb_transport::reset(VID_FIRMWARE, PID_6022BE)?;
-    open_after_settle()
+/// Primo modello presente sul bus con `vendor_id`.
+fn find_model(vendor_id: u16) -> Result<Option<Model>> {
+    for model in Model::ALL {
+        if !nusb_transport::list(vendor_id, model.product_id())?.is_empty() {
+            return Ok(Some(model));
+        }
+    }
+    Ok(None)
 }
 
-/// Carica il firmware sul dispositivo con `vendor_id`, attende la rienumerazione e lo apre.
+/// Reset della porta, poi un nuovo tentativo di apertura.
+fn recover_by_reset(model: Model) -> Result<Hantek6022<NusbTransport>> {
+    nusb_transport::reset(VID_FIRMWARE, model.product_id())?;
+    open_after_settle(model)
+}
+
+/// Carica il firmware del modello sul dispositivo con `vendor_id`, attende la rienumerazione e lo apre.
 fn reload_firmware(
+    model: Model,
     vendor_id: u16,
     renumeration_timeout: Duration,
 ) -> Result<Hantek6022<NusbTransport>> {
-    let raw = NusbTransport::open(vendor_id, PID_6022BE)?;
-    firmware::upload(&raw, DSO6022BE_HEX)?;
+    let raw = NusbTransport::open(vendor_id, model.product_id())?;
+    firmware::upload(&raw, firmware::hex_for(model))?;
     drop(raw);
     if vendor_id == VID_FIRMWARE {
         // Il dispositivo esce dal bus e rientra con lo stesso VID: senza questa attesa
@@ -90,22 +105,22 @@ fn reload_firmware(
         thread::sleep(RENUMERATION_GONE);
     }
     let deadline = Instant::now() + renumeration_timeout;
-    while nusb_transport::list(VID_FIRMWARE, PID_6022BE)?.is_empty() {
+    while nusb_transport::list(VID_FIRMWARE, model.product_id())?.is_empty() {
         if Instant::now() >= deadline {
             return Err(Error::Timeout);
         }
         thread::sleep(RENUMERATION_POLL);
     }
-    open_after_settle()
+    open_after_settle(model)
 }
 
 /// Il dispositivo compare sul bus prima che macOS e il firmware siano pronti:
 /// i primi trasferimenti possono andare in timeout o in stallo.
-fn open_after_settle() -> Result<Hantek6022<NusbTransport>> {
+fn open_after_settle(model: Model) -> Result<Hantek6022<NusbTransport>> {
     let mut last = Error::Timeout;
     for _ in 0..OPEN_ATTEMPTS {
         thread::sleep(SETTLE_DELAY);
-        match open_firmware_device() {
+        match open_firmware_device(model) {
             Ok(dev) => return Ok(dev),
             Err(e) => last = e,
         }
@@ -120,17 +135,20 @@ const SETTLE_DELAY: Duration = Duration::from_millis(500);
 const RENUMERATION_GONE: Duration = Duration::from_millis(1500);
 
 /// Apre il dispositivo con il firmware già caricato e ne legge la versione.
-fn open_firmware_device() -> Result<Hantek6022<NusbTransport>> {
-    let transport = NusbTransport::open(VID_FIRMWARE, PID_6022BE)?;
+fn open_firmware_device(model: Model) -> Result<Hantek6022<NusbTransport>> {
+    let transport = NusbTransport::open(VID_FIRMWARE, model.product_id())?;
     // Ferma uno streaming lasciato attivo da un processo terminato.
     transport.control_out(req::START_STOP, 0, 0, &[0])?;
     let firmware_version = transport.id().device_version;
-    Hantek6022::with_transport(transport, firmware_version)
+    let mut device = Hantek6022::with_transport(transport, firmware_version)?;
+    device.model = model;
+    Ok(device)
 }
 
 impl<T: Transport> Hantek6022<T> {
     /// Usa un trasporto con il firmware già caricato: legge la calibrazione
-    /// e applica la configurazione predefinita.
+    /// e applica la configurazione predefinita. Il modello risulta 6022BE: il trasporto
+    /// non lo dichiara, e i comandi sono gli stessi per entrambi.
     pub fn with_transport(transport: T, firmware_version: u16) -> Result<Self> {
         let eeprom = transport.control_in(
             req::EEPROM,
@@ -140,6 +158,7 @@ impl<T: Transport> Hantek6022<T> {
         )?;
         let mut device = Self {
             transport,
+            model: Model::Dso6022Be,
             firmware_version,
             calibration: Calibration::from_eeprom(&eeprom),
             config: AcquisitionConfig {
@@ -161,6 +180,10 @@ impl<T: Transport> Hantek6022<T> {
 
     pub fn firmware_version(&self) -> u16 {
         self.firmware_version
+    }
+
+    pub fn model(&self) -> Model {
+        self.model
     }
 
     /// Versione e capacità dichiarate dal firmware. `None` con un firmware precedente alla 3.00.
@@ -322,12 +345,12 @@ mod hardware {
     #[test]
     #[ignore]
     fn hardware_recovery_paths_reopen_the_device() {
-        drop(Hantek6022::open().expect("apertura"));
-        let dev = recover_by_reset().expect("recupero con reset");
+        let model = Hantek6022::open().expect("apertura").model();
+        let dev = recover_by_reset(model).expect("recupero con reset");
         assert_eq!(dev.firmware_version(), FIRMWARE_VERSION);
         drop(dev);
-        let dev =
-            reload_firmware(VID_FIRMWARE, RENUMERATION_TIMEOUT).expect("ricarico del firmware");
+        let dev = reload_firmware(model, VID_FIRMWARE, RENUMERATION_TIMEOUT)
+            .expect("ricarico del firmware");
         assert_eq!(dev.firmware_version(), FIRMWARE_VERSION);
     }
 }

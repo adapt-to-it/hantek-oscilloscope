@@ -5,7 +5,7 @@ pub enum Error {
     Usb(String),
     #[error("USB timeout")]
     Timeout,
-    #[error("Hantek 6022BE device not found")]
+    #[error("no Hantek 6022BE or 6022BL found")]
     NotFound,
     #[error("invalid Intel HEX file at line {line}: {reason}")]
     InvalidHex { line: usize, reason: String },

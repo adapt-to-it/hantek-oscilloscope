@@ -15,7 +15,7 @@ const CONTROL_TIMEOUT: Duration = Duration::from_secs(2);
 pub struct UsbId {
     pub vendor_id: u16,
     pub product_id: u16,
-    /// bcdDevice: per il firmware DSO6022BE è la versione del firmware.
+    /// bcdDevice: per i firmware DSO6022BE e DSO6022BL è la versione del firmware.
     pub device_version: u16,
     pub serial: Option<String>,
 }

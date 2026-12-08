@@ -1,6 +1,6 @@
 # Hantek Oscilloscope
 
-Open-source software for Hantek USB oscilloscopes. It currently supports the Hantek 6022BE.
+Open-source software for Hantek USB oscilloscopes. It currently supports the Hantek 6022BE, and the Hantek 6022BL in testing.
 It runs on macOS, Windows and Linux.
 
 Project website: **[adapt-to-it.github.io/hantek-oscilloscope](https://adapt-to-it.github.io/hantek-oscilloscope/)**
@@ -50,7 +50,7 @@ Python API all use that engine.
 | Device | Status |
 |---|---|
 | Hantek 6022BE | Supported |
-| Hantek 6022BL | Planned |
+| Hantek 6022BL | In testing: oscilloscope mode only, not yet confirmed on a real device ([#17](https://github.com/adapt-to-it/hantek-oscilloscope/issues/17)) |
 
 The software loads its own firmware into the device RAM at every connection. The device keeps no
 firmware, so unplugging it restores the original state.
@@ -92,9 +92,11 @@ Windows needs the WinUSB driver for the oscilloscope. You install it once with
 
 1. Connect the oscilloscope.
 2. In Zadig, choose **Options → List All Devices**.
-3. Select the device with ID `04B4 6022`, choose **WinUSB** and click **Replace Driver**.
-4. Start the app. It loads the firmware, and the device reconnects with ID `04B5 6022`.
-5. In Zadig, select the device `04B5 6022` and install **WinUSB** again.
+3. Select the device with ID `04B4 6022` (`04B4 602A` for the 6022BL), choose **WinUSB** and
+   click **Replace Driver**.
+4. Start the app. It loads the firmware, and the device reconnects with ID `04B5 6022`
+   (`04B5 602A` for the 6022BL).
+5. In Zadig, select the reconnected device and install **WinUSB** again.
 
 The original Hantek software stops working while WinUSB is installed. To restore it, reinstall
 the Hantek driver from Device Manager.
