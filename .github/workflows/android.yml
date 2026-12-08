@@ -29,7 +29,10 @@ jobs:
           distribution: temurin
           java-version: 17
 
+      # Il pacchetto predefinito "tools" non esiste più nell'SDK: si installa solo ciò che serve.
       - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools platforms;android-37.0
 
       - name: NDK
         run: |
