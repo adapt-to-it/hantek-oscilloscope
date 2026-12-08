@@ -68,22 +68,67 @@ pub fn reset(vendor_id: u16, product_id: u16) -> Result<()> {
         .map_err(usb_err)
 }
 
-// Android non permette di enumerare il bus USB: il dispositivo arriva solo da UsbManager, come file
-// descriptor (nusb::Device::from_fd). Finché quella via non c'è, il 6022BE risulta assente.
+// Android non permette di enumerare il bus USB: i dispositivi arrivano da UsbManager e l'apertura
+// restituisce un file descriptor (nusb::Device::from_fd). L'app registra l'accesso con `set_android_usb`.
+// Ogni dispositivo, anche dopo la rienumerazione col firmware, richiede il permesso dell'utente.
+
+/// Accesso all'USB su Android, fornito dall'app (UsbManager tramite il plugin Kotlin).
 #[cfg(target_os = "android")]
-pub fn list(_vendor_id: u16, _product_id: u16) -> Result<Vec<UsbId>> {
-    Ok(Vec::new())
+pub trait AndroidUsb: Send + Sync {
+    /// Dispositivi collegati con VID e PID indicati. Senza permesso: niente numero di serie.
+    fn list(&self, vendor_id: u16, product_id: u16) -> Result<Vec<UsbId>>;
+    /// Chiede il permesso se manca, apre il primo dispositivo con VID e PID indicati
+    /// e ne restituisce un file descriptor proprio (duplicato).
+    fn open(&self, vendor_id: u16, product_id: u16) -> Result<std::os::fd::OwnedFd>;
 }
 
 #[cfg(target_os = "android")]
-pub fn reset(_vendor_id: u16, _product_id: u16) -> Result<()> {
-    Err(Error::NotFound)
+static ANDROID_USB: std::sync::OnceLock<Box<dyn AndroidUsb>> = std::sync::OnceLock::new();
+
+/// Registra l'accesso all'USB di Android. Vale la prima registrazione.
+#[cfg(target_os = "android")]
+pub fn set_android_usb(usb: Box<dyn AndroidUsb>) {
+    let _ = ANDROID_USB.set(usb);
+}
+
+/// Senza accesso registrato il bus risulta vuoto.
+#[cfg(target_os = "android")]
+pub fn list(vendor_id: u16, product_id: u16) -> Result<Vec<UsbId>> {
+    match ANDROID_USB.get() {
+        Some(usb) => usb.list(vendor_id, product_id),
+        None => Ok(Vec::new()),
+    }
+}
+
+#[cfg(target_os = "android")]
+fn open_android(vendor_id: u16, product_id: u16) -> Result<nusb::Device> {
+    let fd = ANDROID_USB
+        .get()
+        .ok_or(Error::NotFound)?
+        .open(vendor_id, product_id)?;
+    nusb::Device::from_fd(fd).wait().map_err(usb_err)
+}
+
+#[cfg(target_os = "android")]
+pub fn reset(vendor_id: u16, product_id: u16) -> Result<()> {
+    open_android(vendor_id, product_id)?
+        .reset()
+        .wait()
+        .map_err(usb_err)
 }
 
 impl NusbTransport {
     #[cfg(target_os = "android")]
-    pub fn open(_vendor_id: u16, _product_id: u16) -> Result<Self> {
-        Err(Error::NotFound)
+    pub fn open(vendor_id: u16, product_id: u16) -> Result<Self> {
+        let device = open_android(vendor_id, product_id)?;
+        let desc = device.device_descriptor();
+        let id = UsbId {
+            vendor_id: desc.vendor_id(),
+            product_id: desc.product_id(),
+            device_version: desc.device_version(),
+            serial: None,
+        };
+        Self::claim(device, id)
     }
 
     /// Apre il primo dispositivo con VID e PID indicati e reclama l'interfaccia 0.
@@ -101,6 +146,11 @@ impl NusbTransport {
             serial: info.serial_number().map(str::to_owned),
         };
         let device = info.open().wait().map_err(usb_err)?;
+        Self::claim(device, id)
+    }
+
+    /// Configura il dispositivo se serve e reclama l'interfaccia 0.
+    fn claim(device: nusb::Device, id: UsbId) -> Result<Self> {
         // Su macOS il FX2 senza firmware può risultare non configurato: senza configurazione
         // l'interfaccia 0 non esiste. Su Windows la configura WinUSB e nusb non la cambia.
         #[cfg(not(windows))]

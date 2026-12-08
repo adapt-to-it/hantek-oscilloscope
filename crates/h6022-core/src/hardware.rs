@@ -37,7 +37,7 @@ impl Reader {
         let (spare, spare_rx) = mpsc::sync_channel::<Block>(READY_BLOCKS);
         let stop = Arc::new(AtomicBool::new(false));
         let flag = Arc::clone(&stop);
-        let thread = thread::spawn(move || {
+        let thread = thread::Builder::new().name("h6022-usb".into()).spawn(move || {
             while !flag.load(Ordering::Relaxed) {
                 let mut block = spare_rx.try_recv().unwrap_or_default();
                 let result = match stream.next_block(&mut block) {
@@ -51,7 +51,8 @@ impl Reader {
                     break;
                 }
             }
-        });
+        })
+        .expect("spawn the USB thread");
         Reader {
             ready,
             spare,

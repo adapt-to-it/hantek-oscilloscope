@@ -61,7 +61,8 @@
     async function tick() {
       const started = performance.now()
       try {
-        await fn()
+        // Con la finestra nascosta (app in background) niente richieste: riprende al ritorno.
+        if (!document.hidden) await fn()
       } finally {
         if (!stopped) {
           const took = performance.now() - started
@@ -352,12 +353,22 @@
       .catch((e) => showError(tr('startFailed', { error: String(e) })))
 
     refreshStatus()
-    const timer = setInterval(refreshStatus, STATUS_INTERVAL_MS)
+    const timer = setInterval(() => {
+      if (!document.hidden) refreshStatus()
+    }, STATUS_INTERVAL_MS)
+    const onVisibility = () => {
+      api.setDisplayVisible(!document.hidden).catch(() => {})
+      if (!document.hidden) refreshStatus()
+    }
+    document.addEventListener('visibilitychange', onVisibility)
+    // Il backend conserva lo stato: una pagina ricaricata lo trova spento dall'evento di chiusura della precedente.
+    onVisibility()
     const stopMeasures = every(refreshMeasures, MEASURE_INTERVAL_MS)
     const stopAnalysis = every(refreshAnalysis, ANALYSIS_INTERVAL_MS)
     const stopDecode = every(refreshDecode, DECODE_INTERVAL_MS)
     return () => {
       clearInterval(timer)
+      document.removeEventListener('visibilitychange', onVisibility)
       stopMeasures()
       stopAnalysis()
       stopDecode()

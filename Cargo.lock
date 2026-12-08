@@ -1409,6 +1409,7 @@ dependencies = [
 name = "h6022-app"
 version = "0.2.11"
 dependencies = [
+ "base64 0.22.1",
  "ctrlc",
  "futures-util",
  "h6022-core",

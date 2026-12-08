@@ -4,14 +4,16 @@
 //! `H6022_MODE` apre l'app sulla vista indicata. Senza `--sim` e senza dispositivo l'app parte
 //! senza sorgente: si sceglie poi dall'interfaccia (dispositivo, simulatore o server remoto).
 //!
-//! Su Android l'app è solo client remoto: niente USB e niente server MCP locale. Le immagini salvate
-//! vanno nella cartella dati dell'app.
+//! Su Android niente server MCP locale. L'Hantek sulla porta USB (OTG) si apre da UsbManager con il
+//! plugin Kotlin `UsbPlugin` (vedi `usb_android`); i file salvati vanno nella cartella Download.
 
 mod commands;
 mod remote;
 mod state;
+#[cfg(target_os = "android")]
+mod usb_android;
 
-use std::sync::atomic::{AtomicU64, AtomicUsize};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize};
 use std::sync::{Arc, Mutex};
 
 use h6022_core::hardware::HardwareSource;
@@ -68,6 +70,7 @@ pub fn run() {
         view: Arc::new(Mutex::new(view)),
         tools: Arc::new(Mutex::new(Default::default())),
         columns: Arc::new(AtomicUsize::new(1000)),
+        display_visible: Arc::new(AtomicBool::new(true)),
         display_generation: Arc::new(AtomicU64::new(0)),
         previous_mode: Mutex::new(None),
         server: Mutex::new(None),
@@ -76,7 +79,10 @@ pub fn run() {
     };
     start_server(&state);
 
-    let app = tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    #[cfg(target_os = "android")]
+    let builder = builder.plugin(usb_android::init());
+    let app = builder
         .manage(state)
         .invoke_handler(tauri::generate_handler![
             commands::status,
@@ -84,6 +90,7 @@ pub fn run() {
             commands::set_view,
             commands::run_command,
             commands::set_columns,
+            commands::set_display_visible,
             commands::subscribe_display,
             commands::get_trigger_level,
             commands::set_trigger_level,

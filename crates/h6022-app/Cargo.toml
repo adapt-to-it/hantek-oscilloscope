@@ -27,6 +27,7 @@ h6022-core = { path = "../h6022-core" }
 h6022-record = { path = "../h6022-record" }
 h6022-server = { path = "../h6022-server" }
 h6022-view = { path = "../h6022-view" }
+base64 = "0.22"
 tokio.workspace = true
 tokio-tungstenite.workspace = true
 reqwest.workspace = true
