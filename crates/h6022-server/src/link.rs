@@ -195,7 +195,9 @@ async fn session(
     remote: Option<Arc<RemoteAccess>>,
     stop: CancellationToken,
 ) {
+    // Lo stato del saluto dice ancora se il server era inattivo: l'app mostra il risveglio.
     let mut sent = link_status(&state).await;
+    let _awake = state.engine.hold();
     let hello = ServerMsg::Hello {
         version: env!("CARGO_PKG_VERSION").to_string(),
         protocol: LINK_PROTOCOL,
@@ -227,7 +229,8 @@ async fn session(
                 let changed = current.config != sent.config
                     || current.state != sent.state
                     || current.recording != sent.recording
-                    || current.quota != sent.quota;
+                    || current.quota != sent.quota
+                    || current.idle != sent.idle;
                 if changed || sent_at.elapsed() >= STATUS_EVERY {
                     if !send(&mut socket, &ServerMsg::Status { status: current.clone() }).await {
                         break;
@@ -380,6 +383,7 @@ async fn link_status(state: &AppState) -> LinkStatus {
         stats: state.engine.stats(),
         recording,
         quota: quota(state).await,
+        idle: state.engine.is_idle(),
     }
 }
 

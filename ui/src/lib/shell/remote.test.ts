@@ -41,13 +41,19 @@ describe('deviceChip', () => {
   })
 
   it('mostra il remoto connesso con la sorgente riportata dal server', () => {
-    const remote = { host: '10.0.0.5', port: 6022, connected: true, source: 'hardware', quotaUsed: null, quotaTotal: null }
+    const remote = { host: '10.0.0.5', port: 6022, connected: true, source: 'hardware', quotaUsed: null, quotaTotal: null, waking: false }
     expect(deviceChip(status({ source: 'remote', remote })))
       .toEqual({ name: tr('remoteName', { host: '10.0.0.5' }), label: 'hardware', color: '#4da3ff' })
   })
 
+  it('mostra il risveglio quando il server era inattivo', () => {
+    const remote = { host: '10.0.0.5', port: 6022, connected: true, source: 'hardware', quotaUsed: null, quotaTotal: null, waking: true }
+    expect(deviceChip(status({ source: 'remote', remote })))
+      .toEqual({ name: tr('remoteName', { host: '10.0.0.5' }), label: tr('remoteWaking'), color: '#ff9f43' })
+  })
+
   it('mostra la riconnessione quando il remoto non è connesso', () => {
-    const remote = { host: '10.0.0.5', port: 6022, connected: false, source: '', quotaUsed: null, quotaTotal: null }
+    const remote = { host: '10.0.0.5', port: 6022, connected: false, source: '', quotaUsed: null, quotaTotal: null, waking: false }
     expect(deviceChip(status({ source: 'remote', remote })))
       .toEqual({ name: tr('remoteName', { host: '10.0.0.5' }), label: tr('remoteReconnecting'), color: '#ff9f43' })
   })

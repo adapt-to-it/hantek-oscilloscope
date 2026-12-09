@@ -276,6 +276,12 @@ In LAN mode:
 
 The Python client takes the token as `frames(url, token=...)`.
 
+A server left on all the time can sleep while nobody uses it: with `--idle-after 60` it stops the
+USB stream after 60 seconds without clients and uses no CPU. The first client starts it again
+within a second: an app or a `/ws` connection, an MCP call or `h6022 tool`, a recording in
+progress. `/health` and `device_status` report `"idle": true` while it sleeps; `/health` does not
+wake it. The default, 0, never sleeps.
+
 ## Python
 
 `python/h6022.py` receives the samples over WebSocket as numpy arrays. See

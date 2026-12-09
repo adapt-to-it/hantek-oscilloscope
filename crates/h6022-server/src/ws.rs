@@ -155,6 +155,7 @@ async fn session(
         SampleFormat::U8 => encode_frame_u8,
     };
     let (tx, mut rx) = mpsc::channel::<Vec<u8>>(QUEUE);
+    let _awake = state.engine.hold();
     let frames = state.engine.subscribe();
     let min_gap = Duration::from_secs_f64(1.0 / f64::from(max_fps));
     thread::spawn(move || pump(frames, tx, min_gap, encode));

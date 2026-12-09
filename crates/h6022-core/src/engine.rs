@@ -29,6 +29,8 @@ const RING_RECORDS: usize = 4;
 const FEED_CHUNK_MIN: usize = 4096;
 /// Coda di ogni iscritto: un ricevitore lento perde frame.
 const SUBSCRIBER_QUEUE: usize = 2;
+/// Ogni quanto il motore controlla se restare sveglio, e con che ritardo si riattiva.
+const IDLE_POLL: Duration = Duration::from_millis(250);
 const RECORD_LENGTH_MIN: usize = 16;
 const RECORD_LENGTH_MAX: usize = 16_777_216;
 
@@ -49,6 +51,7 @@ impl Engine {
             subscribers: Vec::new(),
             stats: EngineStats::default(),
             closed: false,
+            activity: Activity::default(),
         }));
         let (commands, inbox) = mpsc::channel();
         let worker = Worker::new(source, config, inbox, Arc::clone(&shared));
@@ -76,6 +79,7 @@ impl Engine {
             subscribers: Vec::new(),
             stats: EngineStats::default(),
             closed: false,
+            activity: Activity::default(),
         }));
         let (commands, inbox) = mpsc::channel();
         let handle = EngineHandle {
@@ -154,6 +158,51 @@ struct Shared {
     stats: EngineStats,
     /// Vero quando il thread è terminato: i nuovi iscritti ricevono un canale chiuso.
     closed: bool,
+    activity: Activity,
+}
+
+/// Chi usa il motore, per lo stato inattivo di `EngineHandle::set_idle_after`.
+struct Activity {
+    /// Guardie di `hold` ancora aperte.
+    holds: usize,
+    /// Ultima guardia aperta o chiusa, o ultimo risveglio.
+    last: Instant,
+    /// `None`: il motore non diventa mai inattivo.
+    idle_after: Option<Duration>,
+    /// Vero mentre lo stream è fermo per assenza di client.
+    idle: bool,
+}
+
+impl Default for Activity {
+    fn default() -> Self {
+        Activity {
+            holds: 0,
+            last: Instant::now(),
+            idle_after: None,
+            idle: false,
+        }
+    }
+}
+
+impl Activity {
+    /// Nessuna guardia aperta e nessuna attività da `idle_after`.
+    fn unwanted(&self, now: Instant) -> bool {
+        self.idle_after
+            .is_some_and(|after| self.holds == 0 && now.duration_since(self.last) >= after)
+    }
+}
+
+/// Tiene sveglio il motore finché resta in vita. Si ottiene da `EngineHandle::hold`.
+pub struct ActivityGuard {
+    shared: Arc<Mutex<Shared>>,
+}
+
+impl Drop for ActivityGuard {
+    fn drop(&mut self) {
+        let mut shared = lock(&self.shared);
+        shared.activity.holds -= 1;
+        shared.activity.last = Instant::now();
+    }
 }
 
 /// Controllo del motore, clonabile e condivisibile tra thread.
@@ -209,6 +258,30 @@ impl EngineHandle {
         lock(&self.shared).state
     }
 
+    /// Dopo `after` senza attività il motore ferma lo stream e scarta l'ultimo frame; riparte
+    /// entro `IDLE_POLL` dalla prossima guardia o dal prossimo comando. `None` (il default) lo
+    /// tiene sempre attivo.
+    pub fn set_idle_after(&self, after: Option<Duration>) {
+        let mut shared = lock(&self.shared);
+        shared.activity.idle_after = after;
+        shared.activity.last = Instant::now();
+    }
+
+    /// Tiene il motore attivo finché la guardia restituita è in vita: una sessione o una richiesta.
+    pub fn hold(&self) -> ActivityGuard {
+        let mut shared = lock(&self.shared);
+        shared.activity.holds += 1;
+        shared.activity.last = Instant::now();
+        ActivityGuard {
+            shared: Arc::clone(&self.shared),
+        }
+    }
+
+    /// Vero mentre lo stream è fermo per assenza di client.
+    pub fn is_idle(&self) -> bool {
+        lock(&self.shared).activity.idle
+    }
+
     pub fn stats(&self) -> EngineStats {
         lock(&self.shared).stats
     }
@@ -260,6 +333,8 @@ struct Worker {
     window_start: Instant,
     window_samples: u64,
     block: Block,
+    /// Prossimo controllo dello stato inattivo.
+    next_idle_check: Instant,
 }
 
 impl Worker {
@@ -289,11 +364,15 @@ impl Worker {
             window_start: now,
             window_samples: 0,
             block: Block::default(),
+            next_idle_check: now,
         }
     }
 
     fn run(mut self) {
         loop {
+            if self.idle_due() && !self.sleep() {
+                break;
+            }
             if !self.drain_commands() {
                 break;
             }
@@ -320,38 +399,112 @@ impl Worker {
     fn drain_commands(&mut self) -> bool {
         loop {
             match self.inbox.try_recv() {
-                Ok(DriverCommand::SetConfig(config, reply)) => {
-                    let _ = reply.send(self.apply_config(config));
+                Ok(command) => {
+                    if !self.handle(command) {
+                        return false;
+                    }
                 }
-                Ok(DriverCommand::Run) => {
-                    self.paused = false;
-                    self.single_done = false;
-                    self.pending.clear();
-                    self.quiet_since = Instant::now();
-                    self.refresh_state();
-                }
-                Ok(DriverCommand::Pause) => {
-                    self.paused = true;
-                    self.pending.clear();
-                    self.refresh_state();
-                }
-                Ok(DriverCommand::Shutdown) | Err(TryRecvError::Disconnected) => return false,
+                Err(TryRecvError::Disconnected) => return false,
                 Err(TryRecvError::Empty) => return true,
             }
         }
+    }
+
+    /// Esegue un comando. Restituisce `false` quando il thread deve terminare.
+    fn handle(&mut self, command: DriverCommand) -> bool {
+        match command {
+            DriverCommand::SetConfig(config, reply) => {
+                let _ = reply.send(self.apply_config(config));
+            }
+            DriverCommand::Run => {
+                self.paused = false;
+                self.single_done = false;
+                self.pending.clear();
+                self.quiet_since = Instant::now();
+                self.refresh_state();
+            }
+            DriverCommand::Pause => {
+                self.paused = true;
+                self.pending.clear();
+                self.refresh_state();
+            }
+            DriverCommand::Shutdown => return false,
+        }
+        true
+    }
+
+    /// Vero quando nessuno usa il motore da `idle_after`. Controlla al massimo ogni `IDLE_POLL`.
+    fn idle_due(&mut self) -> bool {
+        let now = Instant::now();
+        if now < self.next_idle_check {
+            return false;
+        }
+        self.next_idle_check = now + IDLE_POLL;
+        lock(&self.shared).activity.unwanted(now)
+    }
+
+    /// Ferma lo stream finché torna un client o arriva un comando. Il thread USB si ferma con
+    /// lo stream: da inattivo il motore non elabora campioni. `false` se il thread deve terminare.
+    fn sleep(&mut self) -> bool {
+        let _ = self.source.stop();
+        self.ring[0].clear();
+        self.ring[1].clear();
+        self.pending.clear();
+        {
+            let mut shared = lock(&self.shared);
+            shared.activity.idle = true;
+            // Al risveglio un frame di prima della pausa sarebbe preso per attuale.
+            shared.latest = None;
+            shared.stats.sample_rate_measured = 0.0;
+        }
+        loop {
+            match self.inbox.recv_timeout(IDLE_POLL) {
+                Ok(DriverCommand::Shutdown) | Err(RecvTimeoutError::Disconnected) => return false,
+                Ok(command) => return self.wake() && self.handle(command),
+                Err(RecvTimeoutError::Timeout) => {
+                    if !lock(&self.shared).activity.unwanted(Instant::now()) {
+                        return self.wake();
+                    }
+                }
+            }
+        }
+    }
+
+    /// Riavvia lo stream con la configurazione corrente. `false` se il dispositivo non risponde.
+    fn wake(&mut self) -> bool {
+        if self.source.configure(&self.config.acquisition).is_err() {
+            return false;
+        }
+        self.restart_indices();
+        let now = Instant::now();
+        self.last_frame = None;
+        self.quiet_since = now;
+        self.window_start = now;
+        self.window_samples = 0;
+        self.next_idle_check = now + IDLE_POLL;
+        let mut shared = lock(&self.shared);
+        shared.activity.idle = false;
+        shared.activity.last = now;
+        true
+    }
+
+    /// Dopo una nuova configurazione della sorgente gli indici dei campioni ripartono da 0.
+    fn restart_indices(&mut self) {
+        self.ring[0].clear();
+        self.ring[1].clear();
+        self.received = 0;
+        self.segment_start = 0;
+        self.pending.clear();
+        self.trigger = Trigger::new(self.config.trigger, hz_of(&self.config));
+        lock(&self.shared).stats.last_segment_samples = 0;
     }
 
     fn apply_config(&mut self, config: EngineConfig) -> CoreResult<()> {
         validate(&config)?;
         if config.acquisition != self.config.acquisition {
             self.source.configure(&config.acquisition)?;
-            self.ring[0].clear();
-            self.ring[1].clear();
-            self.received = 0;
-            self.segment_start = 0;
-            self.pending.clear();
-            self.trigger = Trigger::new(config.trigger, hz_of(&config));
-            lock(&self.shared).stats.last_segment_samples = 0;
+            self.config = config;
+            self.restart_indices();
         } else if config.trigger != self.config.trigger || config.probe != self.config.probe {
             // Con un'altra sonda i trigger trovati e lo stato del trigger valgono per la scala
             // vecchia: il livello in volt corrisponde ad altri codici.

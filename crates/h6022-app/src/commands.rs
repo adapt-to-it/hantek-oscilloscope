@@ -87,6 +87,8 @@ pub struct RemoteStatus {
     pub source: String,
     pub quota_used: Option<u64>,
     pub quota_total: Option<u64>,
+    /// Il server era inattivo senza client e sta riavviando lo stream USB.
+    pub waking: bool,
 }
 
 #[tauri::command]
@@ -106,6 +108,7 @@ pub fn status(state: State<'_, AppState>) -> Status {
                 source: link_state.source.clone(),
                 quota_used: link_state.quota.map(|q| q.used_bytes),
                 quota_total: link_state.quota.map(|q| q.total_bytes),
+                waking: link_state.waking,
             };
             (Some(remote), link_state.recording.clone())
         }
@@ -851,6 +854,7 @@ mod tests {
             source: "hardware".to_string(),
             quota_used: Some(1024),
             quota_total: None,
+            waking: false,
         };
         let json = serde_json::to_value(status("remote", Some(remote))).unwrap();
         assert_eq!(json["source"], "remote");

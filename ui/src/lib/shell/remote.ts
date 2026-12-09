@@ -39,6 +39,7 @@ export function deviceChip(status: Status | null): DeviceChip {
   if (status.source === 'none') return { name: tr('deviceNone'), label: tr('deviceConnectRemote'), color: '#8a94a1' }
   const host = status.remote?.host ?? ''
   const name = tr('remoteName', { host })
+  if (status.remote?.connected && status.remote.waking) return { name, label: tr('remoteWaking'), color: '#ff9f43' }
   if (status.remote?.connected) return { name, label: status.remote.source, color: '#4da3ff' }
   return { name, label: tr('remoteReconnecting'), color: '#ff9f43' }
 }
