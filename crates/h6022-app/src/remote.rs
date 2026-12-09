@@ -37,7 +37,7 @@ const STOP_WAIT: Duration = Duration::from_secs(300);
 const RETRY_EVERY: Duration = Duration::from_secs(2);
 /// Ogni quanto il thread del link controlla comandi, messaggi e riconnessione.
 const TICK: Duration = Duration::from_millis(10);
-const UNREACHABLE: &str = "server unreachable";
+pub(crate) const UNREACHABLE: &str = "server unreachable";
 const BAD_TOKEN: &str = "token missing or wrong";
 
 type Ws = WebSocketStream<MaybeTlsStream<TcpStream>>;
