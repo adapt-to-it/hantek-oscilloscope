@@ -6,15 +6,19 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.PackageManager
 import android.hardware.usb.UsbDevice
 import android.hardware.usb.UsbDeviceConnection
 import android.hardware.usb.UsbManager
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import app.tauri.annotation.Command
 import app.tauri.annotation.InvokeArg
+import app.tauri.annotation.Permission
+import app.tauri.annotation.PermissionCallback
 import app.tauri.annotation.TauriPlugin
 import app.tauri.plugin.Invoke
 import app.tauri.plugin.JSArray
@@ -22,6 +26,11 @@ import app.tauri.plugin.JSObject
 import app.tauri.plugin.Plugin
 
 private const val USB_PERMISSION = "dev.h6022.oscilloscope.USB_PERMISSION"
+
+// Dal livello 37 la rete locale (LAN) è bloccata finché il permesso non è concesso. Si usa la stringa
+// perché la costante manca nelle versioni precedenti dell'SDK.
+private const val LOCAL_NETWORK = "android.permission.ACCESS_LOCAL_NETWORK"
+private const val LOCAL_NETWORK_SDK = 37
 
 // Oltre questo tempo una richiesta di permesso senza risposta fallisce.
 private const val PERMISSION_TIMEOUT_MS = 60_000L
@@ -35,7 +44,7 @@ class DeviceArgs {
   var productId: Int = 0
 }
 
-@TauriPlugin
+@TauriPlugin(permissions = [Permission(strings = [LOCAL_NETWORK], alias = "localNetwork")])
 class UsbPlugin(private val activity: Activity) : Plugin(activity) {
   private val usbManager = activity.getSystemService(Context.USB_SERVICE) as UsbManager
 
@@ -82,6 +91,25 @@ class UsbPlugin(private val activity: Activity) : Plugin(activity) {
   override fun onResume(activity: AppCompatActivity) {
     val request = pending ?: return
     handler.postDelayed({ request.finish("USB permission not granted") }, RESUME_CHECK_MS)
+  }
+
+  private fun localNetworkGranted(): Boolean =
+    Build.VERSION.SDK_INT < LOCAL_NETWORK_SDK ||
+      activity.checkSelfPermission(LOCAL_NETWORK) == PackageManager.PERMISSION_GRANTED
+
+  /** Chiede il permesso di rete locale se manca; risolve `{ granted }` anche quando l'utente rifiuta. */
+  @Command
+  fun localNetwork(invoke: Invoke) {
+    if (localNetworkGranted()) {
+      invoke.resolve(JSObject().put("granted", true))
+      return
+    }
+    handler.post { requestPermissionForAlias("localNetwork", invoke, "localNetworkResult") }
+  }
+
+  @PermissionCallback
+  fun localNetworkResult(invoke: Invoke) {
+    invoke.resolve(JSObject().put("granted", localNetworkGranted()))
   }
 
   @Command

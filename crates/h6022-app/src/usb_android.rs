@@ -3,6 +3,7 @@
 //! qui si duplica il file descriptor e lo si passa a nusb.
 
 use std::os::fd::{BorrowedFd, OwnedFd};
+use std::sync::OnceLock;
 
 use h6022_usb::nusb_transport::{AndroidUsb, UsbId, set_android_usb};
 use h6022_usb::{Error, Result};
@@ -38,6 +39,30 @@ struct OpenResponse {
 }
 
 struct PluginUsb(PluginHandle<Wry>);
+
+/// Il plugin, per i comandi che non passano da `AndroidUsb`.
+static PLUGIN: OnceLock<PluginHandle<Wry>> = OnceLock::new();
+
+/// Risposta di `localNetwork`: `{ "granted": true }`.
+#[derive(Deserialize)]
+struct LocalNetworkResponse {
+    granted: bool,
+}
+
+/// Chiede ad Android il permesso di rete locale (necessario dal livello 37). Vero se concesso o se la
+/// richiesta non è riuscita: in dubbio si prova comunque a collegare.
+pub fn local_network_granted() -> bool {
+    let Some(plugin) = PLUGIN.get() else {
+        return true;
+    };
+    match plugin.run_mobile_plugin::<LocalNetworkResponse>("localNetwork", ()) {
+        Ok(response) => response.granted,
+        Err(e) => {
+            eprintln!("local network permission: {e}");
+            true
+        }
+    }
+}
 
 fn plugin_err(e: tauri::plugin::mobile::PluginInvokeError) -> Error {
     Error::Usb(e.to_string())
@@ -79,6 +104,7 @@ pub fn init() -> TauriPlugin<Wry> {
     Builder::new("usb")
         .setup(|_app, api| {
             let handle = api.register_android_plugin("dev.h6022.oscilloscope", "UsbPlugin")?;
+            let _ = PLUGIN.set(handle.clone());
             set_android_usb(Box::new(PluginUsb(handle)));
             Ok(())
         })
