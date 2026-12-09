@@ -28,6 +28,13 @@ fi
 
 git pull --ff-only
 
+# Il workflow Release usa la sezione della versione nel CHANGELOG come testo della release, e
+# per una versione stabile si ferma se manca: meglio accorgersene prima di creare il tag.
+if [[ "$version" != *-* ]] && ! scripts/release-notes.sh "$version" >/dev/null; then
+  echo "Aggiungi a CHANGELOG.md la sezione ## $version e committala prima della release." >&2
+  exit 1
+fi
+
 # Versione del workspace Cargo (prima riga version = "..." dopo [workspace.package]).
 perl -0pi -e 's/(\[workspace\.package\]\s*\nversion = ")[^"]+"/${1}'"$version"'"/' Cargo.toml
 # Versione dell'app Tauri e del pacchetto npm dell'interfaccia.

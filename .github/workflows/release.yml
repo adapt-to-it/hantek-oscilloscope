@@ -17,6 +17,8 @@ jobs:
   check-version:
     name: Verifica versione
     runs-on: ubuntu-latest
+    outputs:
+      notes: ${{ steps.notes.outputs.notes }}
     steps:
       - uses: actions/checkout@v4
       # Un suffisso dopo il trattino (v0.2.10-test-android) segna una prerelease della stessa versione.
@@ -29,6 +31,21 @@ jobs:
             echo "::error::Il tag v$tag non corrisponde alla versione $conf di tauri.conf.json. Usa scripts/release.sh."
             exit 1
           fi
+      # Il testo della release è la sezione della versione nel CHANGELOG. Se manca, una release
+      # stabile si ferma qui, prima delle compilazioni; una prerelease usa una frase generica.
+      - name: Note della release dal CHANGELOG
+        id: notes
+        run: |
+          if notes=$(scripts/release-notes.sh "$GITHUB_REF_NAME"); then
+            notes="$notes"$'\n\n'"The installers for each platform are in the assets below."
+          elif [[ "$GITHUB_REF_NAME" == *-* ]]; then
+            notes="Test build. The installers for each platform are in the assets below."
+          else
+            echo "::error::Nel CHANGELOG.md manca la sezione ## ${GITHUB_REF_NAME#v}."
+            exit 1
+          fi
+          delimiter="NOTES_$(openssl rand -hex 8)"
+          { echo "notes<<$delimiter"; echo "$notes"; echo "$delimiter"; } >> "$GITHUB_OUTPUT"
 
   # Gli installer si costruiscono solo se i test passano su tutti i sistemi, x64 e ARM64.
   test:
@@ -37,7 +54,7 @@ jobs:
 
   build:
     name: build (${{ matrix.name }})
-    needs: test
+    needs: [check-version, test]
     strategy:
       fail-fast: false
       matrix:
@@ -130,7 +147,7 @@ jobs:
           args: ${{ matrix.tauri-args }}
           tagName: ${{ github.ref_name }}
           releaseName: Hantek Oscilloscope ${{ github.ref_name }}
-          releaseBody: See the assets below for the installers of each platform.
+          releaseBody: ${{ needs.check-version.outputs.notes }}
           releaseDraft: false
           prerelease: ${{ contains(github.ref_name, '-') }}
 
