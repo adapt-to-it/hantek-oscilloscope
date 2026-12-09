@@ -13,6 +13,72 @@ pub struct Trigger {
     /// Holdoff in campioni: ceil(holdoff * sample_rate).
     holdoff_samples: u64,
     state: State,
+    /// Tabelle e soglie dell'ultima scala vista da `feed_codes`.
+    codes: Option<Box<CodeCache>>,
+}
+
+/// Per una coppia di scale: il volt di ogni codice e, per il fronte, le soglie sui codici.
+/// Dipende solo dalla scala e dalla configurazione, che non cambia per tutta la vita del trigger.
+struct CodeCache {
+    scales: [CodeScale; 2],
+    tables: [[f32; 256]; 2],
+    edge: Option<EdgeCodes>,
+}
+
+impl CodeCache {
+    fn new(scales: [CodeScale; 2], config: &TriggerConfig) -> CodeCache {
+        // I valori sono gli stessi di `CodeScale::volts`.
+        let tables = scales.map(|s| std::array::from_fn(|c| s.volts(c as u8)));
+        let table = match config.source {
+            Channel::Ch1 => &tables[0],
+            Channel::Ch2 => &tables[1],
+        };
+        let edge = match config.kind {
+            TriggerKind::Edge { .. } => EdgeCodes::new(table, config.level, config.hysteresis),
+            _ => None,
+        };
+        CodeCache {
+            scales,
+            tables,
+            edge,
+        }
+    }
+
+    /// Stessa scala bit per bit: anche una scala NaN resta in cache.
+    fn is_for(&self, scales: [CodeScale; 2]) -> bool {
+        let bits = |s: [CodeScale; 2]| s.map(|s| [s.zero.to_bits(), s.volts_per_code.to_bits()]);
+        bits(self.scales) == bits(scales)
+    }
+}
+
+/// Soglie del fronte sui codici, per una tabella crescente: la salita si arma sotto `arm_rise`
+/// e scatta da `fire_rise`, la discesa si arma da `arm_fall` e scatta sotto `fire_fall`.
+#[derive(Clone, Copy)]
+struct EdgeCodes {
+    arm_rise: usize,
+    fire_rise: usize,
+    arm_fall: usize,
+    fire_fall: usize,
+}
+
+impl EdgeCodes {
+    /// `None` se la tabella non è crescente o una soglia non è un numero: allora vale la via in volt.
+    fn new(table: &[f32; 256], level: f32, hysteresis: f32) -> Option<EdgeCodes> {
+        let half = hysteresis.max(0.0) / 2.0;
+        let (low, high) = (level - half, level + half);
+        if [level, low, high].iter().any(|v| v.is_nan()) || !table.windows(2).all(|w| w[0] <= w[1])
+        {
+            return None;
+        }
+        Some(EdgeCodes {
+            // volts(c) < low sotto `arm_rise`, volts(c) >= level da `fire_rise`.
+            arm_rise: table.partition_point(|&v| v < low),
+            fire_rise: table.partition_point(|&v| v < level),
+            // volts(c) > high da `arm_fall`, volts(c) <= level sotto `fire_fall`.
+            arm_fall: table.partition_point(|&v| v <= high),
+            fire_fall: table.partition_point(|&v| v <= level),
+        })
+    }
 }
 
 /// Stato che attraversa i blocchi. Azzerato da `reset`.
@@ -74,6 +140,7 @@ impl Trigger {
             sample_rate,
             holdoff_samples,
             state: State::default(),
+            codes: None,
         }
     }
 
@@ -94,27 +161,34 @@ impl Trigger {
         first_sample: u64,
     ) -> Vec<u64> {
         // Una tabella di 256 volt per canale: per ogni campione resta una lettura, senza
-        // calcolo in virgola mobile. I valori sono gli stessi di `CodeScale::volts`.
-        let [t1, t2] = scales.map(|s| std::array::from_fn::<f32, 256, _>(|c| s.volts(c as u8)));
-        if let TriggerKind::Edge { slope } = self.config.kind
-            && slope != Slope::Either
-        {
-            let (src, table) = match self.config.source {
-                Channel::Ch1 => (ch1, &t1),
-                Channel::Ch2 => (ch2, &t2),
-            };
-            let mut out = Vec::new();
-            if self.scan_edge_codes(src, table, slope, first_sample, &mut out) {
-                return out;
+        // calcolo in virgola mobile. Tabelle e soglie si ricalcolano solo con un'altra scala.
+        let cache = match self.codes.take() {
+            Some(cache) if cache.is_for(scales) => cache,
+            _ => Box::new(CodeCache::new(scales, &self.config)),
+        };
+        let out = match (self.config.kind, cache.edge) {
+            (TriggerKind::Edge { slope }, Some(edge)) => {
+                let src = match self.config.source {
+                    Channel::Ch1 => ch1,
+                    Channel::Ch2 => ch2,
+                };
+                let mut out = Vec::new();
+                self.scan_edge_codes(src, edge, slope, first_sample, &mut out);
+                out
             }
-        }
-        self.feed_with(
-            ch1,
-            ch2,
-            first_sample,
-            |c| t1[usize::from(c)],
-            |c| t2[usize::from(c)],
-        )
+            _ => {
+                let [t1, t2] = &cache.tables;
+                self.feed_with(
+                    ch1,
+                    ch2,
+                    first_sample,
+                    |c| t1[usize::from(c)],
+                    |c| t2[usize::from(c)],
+                )
+            }
+        };
+        self.codes = Some(cache);
+        out
     }
 
     fn feed_with<S: Copy>(
@@ -211,59 +285,46 @@ impl Trigger {
         }
     }
 
-    /// Fronte di salita o discesa su codici: le soglie in volt diventano soglie sui codici,
-    /// con la stessa tabella di `feed_codes`, e la scansione confronta byte a blocchi.
-    /// Restituisce `false` senza toccare lo stato se la tabella non è crescente o una soglia
-    /// non è un numero: allora vale la via in volt.
+    /// Fronte su codici, con le soglie di `EdgeCodes`: la scansione confronta byte a blocchi.
     fn scan_edge_codes(
         &mut self,
         src: &[u8],
-        table: &[f32; 256],
+        edge: EdgeCodes,
         slope: Slope,
         first_sample: u64,
         out: &mut Vec<u64>,
-    ) -> bool {
-        let level = self.config.level;
-        let half = self.config.hysteresis.max(0.0) / 2.0;
-        let (arm_limit, fire_limit) = match slope {
-            Slope::Rising => (level - half, level),
-            Slope::Falling => (level + half, level),
-            Slope::Either => return false,
-        };
-        if arm_limit.is_nan() || fire_limit.is_nan() || !table.windows(2).all(|w| w[0] <= w[1]) {
-            return false;
-        }
+    ) {
         match slope {
             Slope::Rising => {
-                // volts(c) < arm_limit vale per i codici sotto `arm`; volts(c) >= level da `fire`.
-                let arm = table.partition_point(|&v| v < arm_limit);
-                let fire = table.partition_point(|&v| v < fire_limit);
                 let mut armed = self.state.crossing.armed_rise;
                 scan_edges::<true, _>(
                     src,
                     &mut armed,
-                    |c| usize::from(c) < arm,
-                    |c| usize::from(c) >= fire,
+                    |c| usize::from(c) < edge.arm_rise,
+                    |c| usize::from(c) >= edge.fire_rise,
                     |i| self.emit(first_sample + i as u64, out),
                 );
                 self.state.crossing.armed_rise = armed;
             }
-            _ => {
-                // volts(c) > arm_limit vale da `arm`; volts(c) <= level per i codici sotto `fire`.
-                let arm = table.partition_point(|&v| v <= arm_limit);
-                let fire = table.partition_point(|&v| v <= fire_limit);
+            Slope::Falling => {
                 let mut armed = self.state.crossing.armed_fall;
                 scan_edges::<true, _>(
                     src,
                     &mut armed,
-                    |c| usize::from(c) >= arm,
-                    |c| usize::from(c) < fire,
+                    |c| usize::from(c) >= edge.arm_fall,
+                    |c| usize::from(c) < edge.fire_fall,
                     |i| self.emit(first_sample + i as u64, out),
                 );
                 self.state.crossing.armed_fall = armed;
             }
+            Slope::Either => {
+                let mut crossing = std::mem::take(&mut self.state.crossing);
+                scan_either_codes(src, edge, &mut crossing, |i| {
+                    self.emit(first_sample + i as u64, out)
+                });
+                self.state.crossing = crossing;
+            }
         }
-        true
     }
 
     /// Dimentica lo stato (dopo una riconfigurazione).
@@ -482,6 +543,58 @@ fn scan_edges<const CHUNKED: bool, S: Copy>(
         on_fire(i);
         i += 1;
     }
+}
+
+/// Fronti di salita e discesa insieme su codici: gli stessi eventi di `Crossing::step` campione
+/// per campione. Un campione che nello stato corrente non arma un fronte disarmato né fa
+/// scattare uno armato non cambia nulla, quindi la ricerca a blocchi salta al primo che lo fa.
+fn scan_either_codes(
+    samples: &[u8],
+    edge: EdgeCodes,
+    crossing: &mut Crossing,
+    mut on_fire: impl FnMut(usize),
+) {
+    // Codici minori di 256: le soglie stanno in u16, e le corsie strette vettorizzano meglio.
+    let code = |at: usize| at as u16;
+    let mut i = 0;
+    while i < samples.len() {
+        // Intervalli [da, a) dei codici che cambiano qualcosa per ciascun fronte.
+        let rise = if crossing.armed_rise {
+            (code(edge.fire_rise), 256)
+        } else {
+            (0, code(edge.arm_rise))
+        };
+        let fall = if crossing.armed_fall {
+            (0, code(edge.fire_fall))
+        } else {
+            (code(edge.arm_fall), 256)
+        };
+        let hit = |c: u8| in_codes(c, rise) | in_codes(c, fall);
+        match first_match::<true, _>(&samples[i..], hit) {
+            Some(p) => i += p,
+            None => return,
+        }
+        let c = usize::from(samples[i]);
+        if c < edge.arm_rise {
+            crossing.armed_rise = true;
+        }
+        if c >= edge.arm_fall {
+            crossing.armed_fall = true;
+        }
+        if crossing.armed_rise && c >= edge.fire_rise {
+            crossing.armed_rise = false;
+            on_fire(i);
+        } else if crossing.armed_fall && c < edge.fire_fall {
+            crossing.armed_fall = false;
+            on_fire(i);
+        }
+        i += 1;
+    }
+}
+
+/// `c` in `[da, a)`, senza rami: sotto `da` la sottrazione gira e supera l'ampiezza.
+fn in_codes(c: u8, (from, to): (u16, u16)) -> bool {
+    u16::from(c).wrapping_sub(from) < to - from
 }
 
 /// Campioni per blocco della ricerca a blocchi.
@@ -1037,7 +1150,7 @@ mod tests {
         assert!(fired >= 12, "solo {fired} casi con trigger");
     }
 
-    /// Fronti di salita e discesa su codici, con soglie sui codici: stessi trigger della via
+    /// Fronti di salita, discesa ed entrambi su codici, con soglie sui codici: stessi trigger della via
     /// in volt per scale crescenti, decrescenti e piatte, livelli fuori portata o non
     /// numerici e blocchi che non sono multipli del blocco di scansione.
     #[test]
@@ -1082,7 +1195,7 @@ mod tests {
         let mut fired = 0;
         for scale in scales {
             let volts: Vec<f32> = codes.iter().map(|&c| scale.volts(c)).collect();
-            for slope in [Slope::Rising, Slope::Falling] {
+            for slope in [Slope::Rising, Slope::Falling, Slope::Either] {
                 for level in levels {
                     for hysteresis in [0.0, 0.08, 0.1, 0.16, 1.5] {
                         for source in [Channel::Ch1, Channel::Ch2] {
@@ -1126,6 +1239,43 @@ mod tests {
             }
         }
         assert!(fired >= 20, "solo {fired} casi con trigger");
+    }
+
+    /// Le tabelle in cache seguono la scala: con una scala diversa a ogni blocco, anche non
+    /// crescente, i trigger sono quelli dei volt convertiti blocco per blocco.
+    #[test]
+    fn codes_follow_the_scale_of_each_block() {
+        let codes: Vec<u8> = (0..9_000)
+            .map(|i| (128.0 + 100.0 * (i as f32 * 0.01).sin()) as u8)
+            .collect();
+        let scales = [
+            CodeScale {
+                zero: 128.0,
+                volts_per_code: 0.04,
+            },
+            CodeScale {
+                zero: 128.0,
+                volts_per_code: 0.01,
+            },
+            CodeScale {
+                zero: 128.0,
+                volts_per_code: -0.04,
+            },
+        ];
+        for slope in [Slope::Rising, Slope::Falling, Slope::Either] {
+            let config = cfg(Channel::Ch1, TriggerKind::Edge { slope }, 0.5, 0.1, 0.0);
+            let (mut tv, mut tc) = (Trigger::new(config, SR), Trigger::new(config, SR));
+            let (mut expected, mut got) = (Vec::new(), Vec::new());
+            for (k, block) in codes.chunks(700).enumerate() {
+                let scale = scales[k % 3];
+                let volts: Vec<f32> = block.iter().map(|&c| scale.volts(c)).collect();
+                let first = (k * 700) as u64;
+                expected.extend(tv.feed(&volts, &[], first));
+                got.extend(tc.feed_codes(block, &[], [scale, CodeScale::IDENTITY], first));
+            }
+            assert!(expected.len() > 5, "{slope:?}: {} trigger", expected.len());
+            assert_eq!(got, expected, "{slope:?}");
+        }
     }
 
     #[test]
