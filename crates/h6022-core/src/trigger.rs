@@ -1084,7 +1084,7 @@ mod tests {
             let volts: Vec<f32> = codes.iter().map(|&c| scale.volts(c)).collect();
             for slope in [Slope::Rising, Slope::Falling] {
                 for level in levels {
-                    for hysteresis in [0.0, 0.1, 1.5] {
+                    for hysteresis in [0.0, 0.08, 0.1, 0.16, 1.5] {
                         for source in [Channel::Ch1, Channel::Ch2] {
                             let config =
                                 cfg(source, TriggerKind::Edge { slope }, level, hysteresis, 0.0);
