@@ -3,6 +3,15 @@
 Changes in each release of Hantek Oscilloscope. The installers are on the
 [Releases](https://github.com/adapt-to-it/hantek-oscilloscope/releases) page.
 
+## 0.2.15
+
+### Changed
+- Less CPU with an edge trigger. The rising, falling and either-edge triggers now scan the raw
+  8-bit samples instead of converting each one to volts, and skip quickly over the samples that
+  cannot cross the level. With a rising edge the acquisition engine uses about 38% less CPU on a
+  32-bit ARM board (#37); with either edge the trigger is about 7 times faster (#38). The other
+  trigger types are unchanged.
+
 ## 0.2.14
 
 ### Added
