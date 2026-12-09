@@ -77,8 +77,10 @@ Download the installer for your system from the
 | Windows x64 | `.msi` or `-setup.exe` |
 | Windows ARM64 | `arm64-setup.exe` |
 | Linux x64 and ARM64 | `.deb`, `.rpm` or `.AppImage` |
+| Linux ARM 32-bit (armv7) | command-line tool only: `h6022-cli-…-armv7-unknown-linux-gnueabihf.tar.gz` |
 
-Each release also contains the `h6022` command-line tool for every platform.
+Each release also contains the `h6022` command-line tool for every platform. The armv7 build needs
+glibc 2.35 or later (Debian 12, Raspberry Pi OS Bookworm, Ubuntu 22.04).
 
 ### macOS
 

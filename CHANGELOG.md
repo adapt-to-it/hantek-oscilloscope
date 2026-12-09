@@ -3,7 +3,17 @@
 Changes in each release of Hantek Oscilloscope. The installers are on the
 [Releases](https://github.com/adapt-to-it/hantek-oscilloscope/releases) page.
 
-## Unreleased
+## 0.2.14
+
+### Added
+- `h6022 serve --idle-after <seconds>`: a server left on all the time stops the USB stream after
+  that many seconds without clients and uses no CPU. The first client starts it again within a
+  second: an app or a `/ws` connection, an MCP call or `h6022 tool`, a recording in progress.
+  `/health` and `device_status` report `"idle": true` while it sleeps, and the app shows "Waking
+  up…" on the device chip. The default, 0, never sleeps (#31).
+- Command-line tool for 32-bit ARM Linux (`armv7-unknown-linux-gnueabihf`), for Orange Pi,
+  Raspberry Pi 2/3 and similar boards. It needs glibc 2.35 or later, for example Raspberry Pi OS
+  Bookworm (#32).
 
 ### Fixed
 - Android app: on Android 17 a server on the local network (`h6022 serve --lan`) showed "server
