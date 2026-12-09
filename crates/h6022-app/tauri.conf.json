@@ -41,7 +41,7 @@
       "icons/icon.ico"
     ],
     "shortDescription": "Hantek USB oscilloscope with MCP server",
-    "copyright": "MIT OR Apache-2.0",
+    "copyright": "Copyright (c) 2026 Marco Abbattista",
     "macOS": {
       "signingIdentity": "Developer ID Application: MARCO ABBATTISTA (38C8C426NW)",
       "hardenedRuntime": true,
