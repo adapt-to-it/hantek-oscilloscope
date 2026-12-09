@@ -3,7 +3,7 @@
 Changes in each release of Hantek Oscilloscope. The installers are on the
 [Releases](https://github.com/adapt-to-it/hantek-oscilloscope/releases) page.
 
-## Unreleased
+## 0.2.16
 
 ### Changed
 - `h6022 serve` starts without the oscilloscope and survives unplugging it. It keeps its ports
@@ -17,6 +17,11 @@ Changes in each release of Hantek Oscilloscope. The installers are on the
   these messages and warns.
 - `LinkStatus` carries `device`. The link protocol stays at version 1: an older app ignores the
   field, and an older server, which omits it, counts as connected.
+
+### Fixed
+- The installers' copyright field holds the owner, `Copyright (c) 2026 Marco Abbattista`,
+  instead of the license expression. It shows in the macOS About window and in the installer
+  metadata.
 
 ## 0.2.15
 
