@@ -15,7 +15,7 @@ use tauri::{AppHandle, State};
 
 use h6022_core::hardware::HardwareSource;
 use h6022_core::sim::SimulatedSource;
-use h6022_core::{Engine, EngineConfig, RunState, TriggerMode};
+use h6022_core::{DeviceState, Engine, EngineConfig, RunState, TriggerMode};
 use h6022_view::acquisition::AcquisitionSettings;
 use h6022_view::analysis::{SpectrumView, WindowName, XyView, spectrum_view, xy_view};
 use h6022_view::measures::{MeasureSnapshot, snapshot};
@@ -89,6 +89,8 @@ pub struct RemoteStatus {
     pub quota_total: Option<u64>,
     /// Il server era inattivo senza client e sta riavviando lo stream USB.
     pub waking: bool,
+    /// L'Hantek del server non è collegato.
+    pub device_missing: bool,
 }
 
 #[tauri::command]
@@ -109,6 +111,7 @@ pub fn status(state: State<'_, AppState>) -> Status {
                 quota_used: link_state.quota.map(|q| q.used_bytes),
                 quota_total: link_state.quota.map(|q| q.total_bytes),
                 waking: link_state.waking,
+                device_missing: link_state.device == DeviceState::Missing,
             };
             (Some(remote), link_state.recording.clone())
         }
@@ -855,6 +858,7 @@ mod tests {
             quota_used: Some(1024),
             quota_total: None,
             waking: false,
+            device_missing: false,
         };
         let json = serde_json::to_value(status("remote", Some(remote))).unwrap();
         assert_eq!(json["source"], "remote");

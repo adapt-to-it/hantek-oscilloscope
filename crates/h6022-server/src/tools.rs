@@ -8,8 +8,8 @@ use std::time::{Duration, Instant};
 
 use axum::http::request::Parts;
 use h6022_core::{
-    ChannelSamples, EngineConfig, EngineHandle, Frame, LogicCond, LogicOp, RunState, Slope,
-    TriggerKind, TriggerMode,
+    ChannelSamples, DeviceState, EngineConfig, EngineHandle, Frame, LogicCond, LogicOp, RunState,
+    Slope, TriggerKind, TriggerMode,
 };
 use h6022_dsp::measure::{Measurements, delay_seconds, measure as measure_wave, phase_degrees};
 use h6022_dsp::spectrum::spectrum as spectrum_of;
@@ -388,7 +388,14 @@ impl H6022Mcp {
         let record = engine.config().record_length as u64;
         let short = stats.last_segment_samples;
         let idle = engine.is_idle();
-        let warning = if idle {
+        let device = engine.device_state();
+        let warning = if device == DeviceState::Missing {
+            Some(
+                "no Hantek 6022 is connected: the server keeps looking for it and resumes when \
+                 it is plugged in"
+                    .to_string(),
+            )
+        } else if idle {
             Some(
                 "server inattivo senza client (serve --idle-after): questa chiamata riavvia lo \
                  stream USB, i frame tornano entro un secondo"
@@ -413,6 +420,7 @@ impl H6022Mcp {
             last_segment_samples: short,
             triggers_cut: stats.triggers_cut,
             idle,
+            device: device.as_str().to_string(),
             warning,
             config: config_view(&engine.config()),
             recording,
@@ -426,6 +434,9 @@ impl H6022Mcp {
         let engine = &self.state.engine;
         if let Some(frame) = engine.latest_frame() {
             return Ok(frame);
+        }
+        if engine.device_state() == DeviceState::Missing {
+            return Err(internal("no Hantek 6022 is connected"));
         }
         let awake = engine.hold();
         let rx = engine.subscribe();

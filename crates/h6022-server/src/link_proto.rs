@@ -4,7 +4,7 @@
 //! messaggio, `[meta_len u32 LE][FrameMeta JSON][frame come /ws ?format=u8]` (vedi `link`).
 //! Alla connessione il server manda `Hello`, poi `Status` a ogni cambiamento.
 
-use h6022_core::{EngineConfig, EngineStats, RunState};
+use h6022_core::{DeviceState, EngineConfig, EngineStats, RunState};
 use serde::{Deserialize, Serialize};
 
 use crate::api::{RecordParams, RecordSummaryView, RecordingView};
@@ -75,6 +75,10 @@ pub struct LinkStatus {
     /// Assente nei server precedenti alla 0.2.14.
     #[serde(default)]
     pub idle: bool,
+    /// `missing` finché l'Hantek del server non è collegato. Assente nei server precedenti
+    /// alla 0.2.16, che terminano senza dispositivo: lì vale `connected`.
+    #[serde(default)]
+    pub device: DeviceState,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

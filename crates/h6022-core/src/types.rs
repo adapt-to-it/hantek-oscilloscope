@@ -145,6 +145,26 @@ pub enum RunState {
     Stopped,
 }
 
+/// Stato del dispositivo USB: `Missing` finché l'Hantek non è collegato.
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize,
+)]
+#[serde(rename_all = "lowercase")]
+pub enum DeviceState {
+    #[default]
+    Connected,
+    Missing,
+}
+
+impl DeviceState {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            DeviceState::Connected => "connected",
+            DeviceState::Missing => "missing",
+        }
+    }
+}
+
 /// Frame pronto per display, misure e client.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Frame {

@@ -197,6 +197,9 @@ pub struct StatusView {
     /// stopped and restarts on this call.
     #[serde(default)]
     pub idle: bool,
+    /// "connected" or "missing": `missing` while the Hantek is not plugged in. The server keeps
+    /// looking for it and resumes by itself.
+    pub device: String,
     /// Present when the segments are shorter than the record: the engine publishes no frames.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub warning: Option<String>,

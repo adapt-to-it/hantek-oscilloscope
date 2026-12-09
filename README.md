@@ -284,6 +284,16 @@ within a second: an app or a `/ws` connection, an MCP call or `h6022 tool`, a re
 progress. `/health` and `device_status` report `"idle": true` while it sleeps; `/health` does not
 wake it. The default, 0, never sleeps.
 
+`h6022 serve` also starts without the oscilloscope. A server on a board where the scope is not
+always plugged in opens its ports anyway and looks for the scope every half second. Until it
+finds it, `/health` and `device_status` report `"device": "missing"` and the app shows "No Hantek
+connected" on the device chip. The settings sent meanwhile are kept and applied when the scope
+appears. If the scope is unplugged while the server runs, it goes back to waiting and resumes by
+itself, so `Restart=on-failure` is not needed in a systemd unit. While the scope is missing a
+`/ws` client gets the text message `{"device":"missing"}` and no binary frames, then
+`{"device":"connected"}` when it comes back; with the scope plugged in it gets only binary frames.
+The Python client skips these messages and warns.
+
 ## Python
 
 `python/h6022.py` receives the samples over WebSocket as numpy arrays. See

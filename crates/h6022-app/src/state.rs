@@ -8,7 +8,8 @@ use std::thread;
 use std::time::Duration;
 
 use h6022_core::{
-    DriverCommand, Engine, EngineConfig, EngineHandle, EngineStats, RunState, TriggerMode,
+    DeviceState, DriverCommand, Engine, EngineConfig, EngineHandle, EngineStats, RunState,
+    TriggerMode,
 };
 use h6022_server::{RecorderSlot, ServerConfig, ServerHandle, spawn_with};
 use h6022_view::analysis::{SpectrumView, WindowName};
@@ -103,7 +104,12 @@ pub fn spawn_idle(config: EngineConfig) -> EngineHandle {
         loop {
             match driver.recv_timeout(Duration::from_millis(500)) {
                 Some(DriverCommand::SetConfig(config, reply)) => {
-                    driver.update(config, RunState::Stopped, EngineStats::default());
+                    driver.update(
+                        config,
+                        RunState::Stopped,
+                        DeviceState::Connected,
+                        EngineStats::default(),
+                    );
                     let _ = reply.send(Ok(()));
                 }
                 // Senza sorgente non c'è acquisizione: avvio e pausa non fanno nulla.

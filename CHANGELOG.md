@@ -3,6 +3,21 @@
 Changes in each release of Hantek Oscilloscope. The installers are on the
 [Releases](https://github.com/adapt-to-it/hantek-oscilloscope/releases) page.
 
+## Unreleased
+
+### Changed
+- `h6022 serve` starts without the oscilloscope and survives unplugging it. It keeps its ports
+  open, looks for the scope every half second and resumes by itself when it is plugged in.
+  `/health` and `device_status` report `"device": "missing"` while it is absent, and the app shows
+  "No Hantek connected" on the device chip. `device_status` also warns, and `snapshot` and the
+  other tools that need a frame fail at once instead of waiting.
+- `/ws` sends the text message `{"device":"missing"}` while the scope is absent, at connect or
+  when it is unplugged, and `{"device":"connected"}` when it comes back. With the scope plugged
+  in from the start a client gets only binary frames, as before. The Python `frames()` skips
+  these messages and warns.
+- `LinkStatus` carries `device`. The link protocol stays at version 1: an older app ignores the
+  field, and an older server, which omits it, counts as connected.
+
 ## 0.2.15
 
 ### Changed

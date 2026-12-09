@@ -10,7 +10,9 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use futures_util::{FutureExt, SinkExt, StreamExt};
-use h6022_core::{CoreError, CoreResult, DriverCommand, Engine, EngineDriver, EngineHandle};
+use h6022_core::{
+    CoreError, CoreResult, DeviceState, DriverCommand, Engine, EngineDriver, EngineHandle,
+};
 use h6022_server::api::{RecordParams, RecordingView};
 use h6022_server::link::decode_link_frame;
 use h6022_server::link_proto::{
@@ -62,6 +64,8 @@ pub struct LinkState {
     pub quota: Option<Quota>,
     /// Il server era inattivo senza client e sta riavviando lo stream USB.
     pub waking: bool,
+    /// L'Hantek del server non è collegato.
+    pub device: DeviceState,
 }
 
 /// Collegamento attivo. Si riconnette da solo finché non viene chiuso.
@@ -153,6 +157,7 @@ pub fn connect(target: &RemoteTarget) -> Result<RemoteLink, String> {
         recording: opened.status.recording.clone(),
         quota: opened.status.quota,
         waking: opened.status.idle,
+        device: opened.status.device,
     }));
     let (commands, inbox) = mpsc::channel();
     let link = Link {
@@ -355,11 +360,12 @@ impl Link {
 
     fn apply(&self, status: LinkStatus) {
         self.driver
-            .update(status.config, status.state, status.stats);
+            .update(status.config, status.state, status.device, status.stats);
         self.set_state(|s| {
             s.recording = status.recording;
             s.quota = status.quota;
             s.waking = status.idle;
+            s.device = status.device;
         });
     }
 
