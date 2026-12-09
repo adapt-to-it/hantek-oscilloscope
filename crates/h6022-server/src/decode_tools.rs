@@ -35,7 +35,7 @@ impl H6022Mcp {
         &self,
         params: Parameters<DecodeParams>,
     ) -> Result<Json<DecodeView>, ErrorData> {
-        let frame = self.latest()?;
+        let frame = self.latest().await?;
         offload(move || decode_view(&frame, params.0))
             .await
             .map(Json)
@@ -49,7 +49,7 @@ impl H6022Mcp {
         params: Parameters<ChannelParams>,
     ) -> Result<Json<ClassificationView>, ErrorData> {
         let ch = channel(params.0.channel)?;
-        let frame = self.latest()?;
+        let frame = self.latest().await?;
         offload(move || Ok(classification_view(&wave_of(&frame, ch)?)))
             .await
             .map(Json)
@@ -67,7 +67,7 @@ impl H6022Mcp {
         if p.min_gap_s.is_some_and(|g| !(g.is_finite() && g > 0.0)) {
             return Err(invalid("min_gap_s must be positive"));
         }
-        let frame = self.latest()?;
+        let frame = self.latest().await?;
         offload(move || {
             let wave = &wave_of(&frame, ch)?;
             let trace = digitize(wave, None);
@@ -102,7 +102,7 @@ impl H6022Mcp {
         if !(1..=200).contains(&max_matches) {
             return Err(invalid("max_matches must be between 1 and 200"));
         }
-        let frame = self.latest()?;
+        let frame = self.latest().await?;
         offload(move || {
             let wave = &wave_of(&frame, ch)?;
             let template = template_of(wave, p.start_s, p.end_s)?;
@@ -126,7 +126,7 @@ impl H6022Mcp {
         &self,
         params: Parameters<ExportParams>,
     ) -> Result<Json<ExportView>, ErrorData> {
-        let frame = self.latest()?;
+        let frame = self.latest().await?;
         let remote = self.state.remote.clone();
         offload(move || export_view(&frame, params.0, remote.as_deref()))
             .await
@@ -512,7 +512,7 @@ mod tests {
     #[test]
     fn find_pattern_trova_due_periodi_del_canale_1() {
         let mcp = mcp_with_frame();
-        let frame = mcp.latest().unwrap();
+        let frame = block_on(mcp.latest()).unwrap();
         let wave = frame.ch1.volts();
         let period = measure(&wave).period.expect("periodo del canale 1");
         let params = PatternParams {

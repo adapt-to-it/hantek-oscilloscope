@@ -71,6 +71,10 @@ pub struct LinkStatus {
     pub recording: Option<RecordingView>,
     /// Quota della cartella delle registrazioni; `None` fuori dalla modalità LAN.
     pub quota: Option<Quota>,
+    /// Server inattivo senza client (`serve --idle-after`): lo stream USB sta ripartendo.
+    /// Assente nei server precedenti alla 0.2.14.
+    #[serde(default)]
+    pub idle: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

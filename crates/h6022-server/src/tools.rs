@@ -31,6 +31,9 @@ use crate::api::{
     WindowName,
 };
 
+/// Attesa di `latest` quando non c'è un frame: copre il risveglio dello stream USB.
+const FIRST_FRAME_WAIT: Duration = Duration::from_secs(3);
+
 #[derive(Clone)]
 pub struct H6022Mcp {
     pub(crate) state: AppState,
@@ -214,7 +217,7 @@ impl H6022Mcp {
         params: Parameters<SnapshotParams>,
     ) -> Result<Json<FrameView>, ErrorData> {
         let points = points_of(params.0.points)?;
-        let frame = self.latest()?;
+        let frame = self.latest().await?;
         offload(move || Ok(frame_view(&frame, points)))
             .await
             .map(Json)
@@ -286,7 +289,7 @@ impl H6022Mcp {
         let ch = channel(number)?;
         let window = params.0.window.unwrap_or(WindowName::FlatTop);
         let peaks_n = peaks_of(params.0.peaks)?;
-        let frame = self.latest()?;
+        let frame = self.latest().await?;
         offload(move || {
             let wave = &wave_of(&frame, ch)?;
             let sp = spectrum_of(wave, window_of(window));
@@ -345,7 +348,7 @@ impl H6022Mcp {
     ) -> Result<Json<AnalysisView>, ErrorData> {
         let number = params.0.channel;
         let ch = channel(number)?;
-        let frame = self.latest()?;
+        let frame = self.latest().await?;
         offload(move || {
             let wave = &wave_of(&frame, ch)?;
             let m = measure_wave(wave);
@@ -384,12 +387,21 @@ impl H6022Mcp {
         let recording = guard.as_ref().map(|r| recording_view(r.status()));
         let record = engine.config().record_length as u64;
         let short = stats.last_segment_samples;
-        let warning = (short > 0 && record > short).then(|| {
-            format!(
-                "record di {record} campioni più lungo dei segmenti continui ({short}): \
-                 il motore non pubblica frame; riduci record_length sotto {short}"
+        let idle = engine.is_idle();
+        let warning = if idle {
+            Some(
+                "server inattivo senza client (serve --idle-after): questa chiamata riavvia lo \
+                 stream USB, i frame tornano entro un secondo"
+                    .to_string(),
             )
-        });
+        } else {
+            (short > 0 && record > short).then(|| {
+                format!(
+                    "record di {record} campioni più lungo dei segmenti continui ({short}): \
+                     il motore non pubblica frame; riduci record_length sotto {short}"
+                )
+            })
+        };
         Ok(StatusView {
             source: self.state.source.to_string(),
             state: state.to_string(),
@@ -400,6 +412,7 @@ impl H6022Mcp {
             segments: stats.segments,
             last_segment_samples: short,
             triggers_cut: stats.triggers_cut,
+            idle,
             warning,
             config: config_view(&engine.config()),
             recording,
@@ -407,11 +420,26 @@ impl H6022Mcp {
         })
     }
 
-    pub(crate) fn latest(&self) -> Result<Arc<Frame>, ErrorData> {
-        self.state
-            .engine
-            .latest_frame()
-            .ok_or_else(|| internal("no frame available"))
+    /// Ultimo frame. Se non ce n'è, per esempio con il server che si riattiva, attende il
+    /// prossimo per `FIRST_FRAME_WAIT`.
+    pub(crate) async fn latest(&self) -> Result<Arc<Frame>, ErrorData> {
+        let engine = &self.state.engine;
+        if let Some(frame) = engine.latest_frame() {
+            return Ok(frame);
+        }
+        let awake = engine.hold();
+        let rx = engine.subscribe();
+        if let Some(frame) = engine.latest_frame() {
+            return Ok(frame);
+        }
+        tokio::task::spawn_blocking(move || {
+            let _awake = awake;
+            rx.recv_timeout(FIRST_FRAME_WAIT).ok()
+        })
+        .await
+        .ok()
+        .flatten()
+        .ok_or_else(|| internal("no frame available"))
     }
 
     fn recorder(&self) -> Result<MutexGuard<'_, Option<Recorder>>, ErrorData> {

@@ -404,3 +404,66 @@ fn trigger_early_in_a_block_much_longer_than_the_ring_still_publishes() {
     assert_eq!(frame.ch1.volts().samples.len(), 100);
     assert_eq!(frame.ch1.codes().map(|(c, _)| c[25]), Some(high));
 }
+
+#[test]
+fn without_activity_the_engine_goes_idle_and_a_guard_wakes_it() {
+    let engine = start(
+        [square_0_3v(11_000.0), dc(0.0)],
+        config(TriggerMode::Auto, SampleRate(1)),
+    );
+    engine.set_idle_after(Some(Duration::from_millis(50)));
+    wait_until(|| engine.is_idle());
+    // Da inattivo il motore non pubblica e non conserva il frame di prima della pausa.
+    assert!(engine.latest_frame().is_none());
+    let samples = engine.stats().samples;
+    thread::sleep(Duration::from_millis(300));
+    assert_eq!(
+        engine.stats().samples,
+        samples,
+        "campioni elaborati da inattivo"
+    );
+
+    let rx = engine.subscribe();
+    let guard = engine.hold();
+    next_frame(&rx);
+    assert!(!engine.is_idle());
+    // Con la guardia aperta il motore resta attivo oltre `idle_after`.
+    thread::sleep(Duration::from_millis(400));
+    assert!(!engine.is_idle());
+
+    drop(guard);
+    wait_until(|| engine.is_idle());
+    engine.shutdown().unwrap();
+}
+
+#[test]
+fn a_command_wakes_an_idle_engine_and_applies() {
+    let engine = start(
+        [square_0_3v(11_000.0), dc(0.0)],
+        config(TriggerMode::Auto, SampleRate(1)),
+    );
+    engine.set_idle_after(Some(Duration::from_millis(50)));
+    wait_until(|| engine.is_idle());
+
+    let mut cfg = engine.config();
+    cfg.record_length = 500;
+    let guard = engine.hold();
+    engine.set_config(cfg).unwrap();
+    let rx = engine.subscribe();
+    let frame = next_frame(&rx);
+    assert_eq!(frame.ch1.volts().samples.len(), 500);
+    drop(guard);
+    engine.shutdown().unwrap();
+}
+
+#[test]
+fn shutdown_stops_an_idle_engine() {
+    let engine = start(
+        [square_0_3v(11_000.0), dc(0.0)],
+        config(TriggerMode::Auto, SampleRate(1)),
+    );
+    engine.set_idle_after(Some(Duration::from_millis(50)));
+    wait_until(|| engine.is_idle());
+    engine.shutdown().unwrap();
+    assert_eq!(engine.state(), RunState::Stopped);
+}

@@ -4,7 +4,10 @@ use std::net::{SocketAddr, TcpListener as StdTcpListener};
 use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 
-use axum::middleware;
+use axum::extract::{Request, State};
+use axum::http::Method;
+use axum::middleware::{self, Next};
+use axum::response::Response;
 use axum::routing::get;
 use axum::{Extension, Json, Router};
 use h6022_core::EngineHandle;
@@ -105,12 +108,27 @@ fn router(state: AppState, cancel: CancellationToken) -> Router {
             get(recordings::download).delete(recordings::delete),
         )
         .layer(Extension(cancel))
+        .layer(middleware::from_fn_with_state(state.clone(), awake))
         .layer(middleware::from_fn_with_state(state.clone(), access::guard))
         .with_state(state)
 }
 
-async fn health() -> Json<serde_json::Value> {
-    Json(serde_json::json!({ "ok": true, "version": env!("CARGO_PKG_VERSION") }))
+/// `idle`: il server è inattivo senza client (`serve --idle-after`). Leggerlo non lo riattiva.
+async fn health(State(state): State<AppState>) -> Json<serde_json::Value> {
+    Json(serde_json::json!({
+        "ok": true,
+        "version": env!("CARGO_PKG_VERSION"),
+        "idle": state.engine.is_idle(),
+    }))
+}
+
+/// Una richiesta POST a `/mcp` (chiamata di un agente o di `h6022 tool`) tiene attivo il motore
+/// mentre è in corso e ne rimanda lo stato inattivo. Il GET dello stream SSE di una sessione
+/// MCP aperta non conta: un agente collegato ma fermo non tiene acceso l'USB.
+async fn awake(State(state): State<AppState>, request: Request, next: Next) -> Response {
+    let call = request.method() == Method::POST && request.uri().path().starts_with("/mcp");
+    let _awake = call.then(|| state.engine.hold());
+    next.run(request).await
 }
 
 impl ServerHandle {

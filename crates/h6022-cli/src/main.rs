@@ -101,6 +101,10 @@ enum Command {
         sim: bool,
         #[command(flatten)]
         lan: LanArgs,
+        /// Dopo questi secondi senza client ferma lo stream USB e lo riavvia al primo client
+        /// (`/link`, `/ws`, una chiamata MCP o `h6022 tool`, una registrazione). 0: mai.
+        #[arg(long, value_name = "SECONDI", default_value_t = 0)]
+        idle_after: u64,
         /// Si ferma alla chiusura di stdin: usato da `mcp-proxy` per il server che avvia.
         #[arg(long, hide = true)]
         stop_on_stdin_eof: bool,
@@ -290,8 +294,9 @@ fn run() -> Result<()> {
             port,
             sim,
             lan,
+            idle_after,
             stop_on_stdin_eof,
-        } => serve(port, sim, &lan, stop_on_stdin_eof),
+        } => serve(port, sim, &lan, idle_after, stop_on_stdin_eof),
         Command::McpProxy {
             port,
             host,
@@ -550,7 +555,13 @@ impl LanArgs {
     }
 }
 
-fn serve(port: u16, sim: bool, lan: &LanArgs, stop_on_stdin_eof: bool) -> Result<()> {
+fn serve(
+    port: u16,
+    sim: bool,
+    lan: &LanArgs,
+    idle_after: u64,
+    stop_on_stdin_eof: bool,
+) -> Result<()> {
     let remote = lan.remote()?;
     let (source, name): (Box<dyn SampleSource>, &'static str) = if sim {
         (Box::new(SimulatedSource::bench_default()), "simulator")
@@ -582,6 +593,9 @@ fn serve(port: u16, sim: bool, lan: &LanArgs, stop_on_stdin_eof: bool) -> Result
         probe: [1.0, 1.0],
     };
     let engine = Engine::start(source, config)?;
+    if idle_after > 0 {
+        engine.set_idle_after(Some(std::time::Duration::from_secs(idle_after)));
+    }
     let ip = if remote.is_some() {
         [0, 0, 0, 0]
     } else {
@@ -621,6 +635,11 @@ fn serve(port: u16, sim: bool, lan: &LanArgs, stop_on_stdin_eof: bool) -> Result
                 );
             }
         }
+    }
+    if idle_after > 0 {
+        println!(
+            "Senza client per {idle_after} s lo stream USB si ferma e riparte al primo client."
+        );
     }
     // Con SIGINT o SIGTERM ferma server e streaming: un processo terminato a metà
     // di uno streaming lascia il firmware senza risposta.

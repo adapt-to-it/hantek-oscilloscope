@@ -47,6 +47,8 @@ export interface RemoteStatus {
   source: string
   quotaUsed: number | null
   quotaTotal: number | null
+  /** Il server era inattivo senza client (`serve --idle-after`) e sta riavviando lo stream USB. */
+  waking: boolean
 }
 
 /** Registrazione salvata sul dispositivo remoto. */

@@ -193,6 +193,10 @@ pub struct StatusView {
     pub last_segment_samples: u64,
     /// Triggers discarded because the record spanned an interruption.
     pub triggers_cut: u64,
+    /// True while the server sleeps without clients (`serve --idle-after`): the USB stream is
+    /// stopped and restarts on this call.
+    #[serde(default)]
+    pub idle: bool,
     /// Present when the segments are shorter than the record: the engine publishes no frames.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub warning: Option<String>,

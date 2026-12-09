@@ -7,7 +7,7 @@ pub mod source;
 pub mod trigger;
 pub mod types;
 
-pub use engine::{DriverCommand, Engine, EngineDriver, EngineHandle};
+pub use engine::{ActivityGuard, DriverCommand, Engine, EngineDriver, EngineHandle};
 pub use h6022_usb::Block;
 pub use source::SampleSource;
 pub use types::*;

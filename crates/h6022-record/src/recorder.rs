@@ -42,6 +42,8 @@ impl Recorder {
     ) -> io::Result<Recorder> {
         let writer = create(path, format)?;
         let frames = engine.subscribe();
+        // Una registrazione tiene attivo il motore anche senza client collegati.
+        let awake = engine.hold();
         let progress = Arc::new(Mutex::new(Progress {
             running: true,
             ..Progress::default()
@@ -51,7 +53,10 @@ impl Recorder {
             let progress = Arc::clone(&progress);
             let stop = Arc::clone(&stop);
             let path = path.to_path_buf();
-            thread::spawn(move || run(writer, frames, limit, &path, &stop, &progress))
+            thread::spawn(move || {
+                let _awake = awake;
+                run(writer, frames, limit, &path, &stop, &progress)
+            })
         };
         Ok(Recorder {
             path: path.to_path_buf(),

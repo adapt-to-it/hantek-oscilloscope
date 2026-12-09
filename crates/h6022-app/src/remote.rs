@@ -60,6 +60,8 @@ pub struct LinkState {
     pub version: String,
     pub recording: Option<RecordingView>,
     pub quota: Option<Quota>,
+    /// Il server era inattivo senza client e sta riavviando lo stream USB.
+    pub waking: bool,
 }
 
 /// Collegamento attivo. Si riconnette da solo finché non viene chiuso.
@@ -150,6 +152,7 @@ pub fn connect(target: &RemoteTarget) -> Result<RemoteLink, String> {
         version: opened.version.clone(),
         recording: opened.status.recording.clone(),
         quota: opened.status.quota,
+        waking: opened.status.idle,
     }));
     let (commands, inbox) = mpsc::channel();
     let link = Link {
@@ -356,6 +359,7 @@ impl Link {
         self.set_state(|s| {
             s.recording = status.recording;
             s.quota = status.quota;
+            s.waking = status.idle;
         });
     }
 
