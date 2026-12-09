@@ -230,7 +230,8 @@ async fn session(
                     || current.state != sent.state
                     || current.recording != sent.recording
                     || current.quota != sent.quota
-                    || current.idle != sent.idle;
+                    || current.idle != sent.idle
+                    || current.device != sent.device;
                 if changed || sent_at.elapsed() >= STATUS_EVERY {
                     if !send(&mut socket, &ServerMsg::Status { status: current.clone() }).await {
                         break;

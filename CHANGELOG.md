@@ -11,10 +11,12 @@ Changes in each release of Hantek Oscilloscope. The installers are on the
   `/health` and `device_status` report `"device": "missing"` while it is absent, and the app shows
   "No Hantek connected" on the device chip. `device_status` also warns, and `snapshot` and the
   other tools that need a frame fail at once instead of waiting.
-- `/ws` sends a text message `{"device":"missing"}` or `{"device":"connected"}` when a client
-  connects and whenever the state changes. The Python `frames()` skips it and warns.
-- The link protocol is now version 2: `LinkStatus` carries `device`. An app and a server of
-  different versions refuse to connect, so update both sides.
+- `/ws` sends the text message `{"device":"missing"}` while the scope is absent, at connect or
+  when it is unplugged, and `{"device":"connected"}` when it comes back. With the scope plugged
+  in from the start a client gets only binary frames, as before. The Python `frames()` skips
+  these messages and warns.
+- `LinkStatus` carries `device`. The link protocol stays at version 1: an older app ignores the
+  field, and an older server, which omits it, counts as connected.
 
 ## 0.2.15
 

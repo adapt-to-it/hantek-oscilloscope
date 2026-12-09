@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use crate::api::{RecordParams, RecordSummaryView, RecordingView};
 
 /// Versione del protocollo: cambia solo con modifiche incompatibili.
-pub const LINK_PROTOCOL: u32 = 2;
+pub const LINK_PROTOCOL: u32 = 1;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -75,7 +75,9 @@ pub struct LinkStatus {
     /// Assente nei server precedenti alla 0.2.14.
     #[serde(default)]
     pub idle: bool,
-    /// `missing` finché l'Hantek del server non è collegato.
+    /// `missing` finché l'Hantek del server non è collegato. Assente nei server precedenti
+    /// alla 0.2.16, che terminano senza dispositivo: lì vale `connected`.
+    #[serde(default)]
     pub device: DeviceState,
 }
 

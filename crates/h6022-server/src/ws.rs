@@ -17,9 +17,10 @@
 //! `volt = (codice - zero) * volts_per_code`, sonda compresa. Senza perdita e 4 volte più piccolo.
 //!
 //! Query `?max_fps=N` (1..=120, predefinito 30): i frame in eccesso vengono saltati.
-//! Il server manda anche messaggi di testo `{"device":"connected"}` o `{"device":"missing"}`:
-//! uno appena aperta la connessione e uno a ogni cambio, per esempio quando l'Hantek viene
-//! scollegato. Senza dispositivo non arrivano frame.
+//! Quando l'Hantek manca il server manda il messaggio di testo `{"device":"missing"}`, appena
+//! aperta la connessione o quando viene scollegato, e `{"device":"connected"}` quando torna.
+//! Senza dispositivo non arrivano frame. Con l'Hantek collegato dall'inizio non arriva nessun
+//! messaggio di testo, come nei server precedenti.
 //! I messaggi del client vengono ignorati; un Close chiude la connessione.
 
 use std::sync::Arc;
@@ -163,15 +164,17 @@ async fn session(
     let min_gap = Duration::from_secs_f64(1.0 / f64::from(max_fps));
     thread::spawn(move || pump(frames, tx, min_gap, encode));
 
-    let mut device = None;
+    // Si parte da `Connected`: un client che non conosce i messaggi di testo li riceve solo se
+    // l'Hantek manca.
+    let mut device = DeviceState::Connected;
     let mut device_check = tokio::time::interval(POLL);
     loop {
         tokio::select! {
             _ = stop.cancelled() => break,
             _ = device_check.tick() => {
                 let now = state.engine.device_state();
-                if device != Some(now) {
-                    device = Some(now);
+                if device != now {
+                    device = now;
                     if socket.send(Message::Text(device_message(now).into())).await.is_err() {
                         break;
                     }
