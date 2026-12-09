@@ -595,6 +595,25 @@ pub fn retry_device(state: State<'_, AppState>) -> Result<(), String> {
     }
 }
 
+const LOCAL_NETWORK_DENIED: &str =
+    "local network access denied: allow Nearby devices for this app in the Android settings";
+
+/// Su Android 17 e successivi chiede il permesso di rete locale prima di collegare un server remoto;
+/// `localhost` e 127.0.0.0/8 non ne hanno bisogno. Altrove è sempre concesso.
+#[cfg(target_os = "android")]
+fn local_network_allowed(host: &str) -> bool {
+    let loopback = host == "localhost"
+        || host
+            .parse::<std::net::IpAddr>()
+            .is_ok_and(|ip| ip.is_loopback());
+    loopback || crate::usb_android::local_network_granted()
+}
+
+#[cfg(not(target_os = "android"))]
+fn local_network_allowed(_host: &str) -> bool {
+    true
+}
+
 /// Collega il server remoto e ne usa il motore. Se il collegamento fallisce, lo stato non cambia.
 /// Refuse se una registrazione è in corso; il collegamento sostituito viene chiuso.
 #[tauri::command(async)]
@@ -612,7 +631,15 @@ pub fn connect_remote(
     };
     let _swap = swap_lock();
     ensure_not_recording(&state)?;
-    let link = Arc::new(remote::connect(&target)?);
+    let allowed = local_network_allowed(&target.host);
+    let link = remote::connect(&target).map_err(|e| {
+        if !allowed && e == remote::UNREACHABLE {
+            LOCAL_NETWORK_DENIED.to_string()
+        } else {
+            e
+        }
+    })?;
+    let link = Arc::new(link);
     let engine = link.engine();
     detach(&state);
     *state.previous_mode.lock().unwrap() = None;

@@ -3,6 +3,15 @@
 Changes in each release of Hantek Oscilloscope. The installers are on the
 [Releases](https://github.com/adapt-to-it/hantek-oscilloscope/releases) page.
 
+## Unreleased
+
+### Fixed
+- Android app: on Android 17 a server on the local network (`h6022 serve --lan`) showed "server
+  unreachable" even though it answered from other devices, because Android 17 blocks the local
+  network until the app has the new "Nearby devices" permission. The app now declares it and asks
+  for it when connecting to a remote server (not for 127.0.0.1 or for the USB port). If it is
+  refused, the connect screen says so instead of "server unreachable".
+
 ## 0.2.13
 
 ### Added
