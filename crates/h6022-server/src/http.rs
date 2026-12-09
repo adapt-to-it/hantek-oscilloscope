@@ -119,6 +119,7 @@ async fn health(State(state): State<AppState>) -> Json<serde_json::Value> {
         "ok": true,
         "version": env!("CARGO_PKG_VERSION"),
         "idle": state.engine.is_idle(),
+        "device": state.engine.device_state().as_str(),
     }))
 }
 

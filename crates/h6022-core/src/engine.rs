@@ -13,7 +13,8 @@ use h6022_usb::{Block, Channel, ChannelMode, CodeScale};
 use crate::source::SampleSource;
 use crate::trigger::Trigger;
 use crate::types::{
-    ChannelSamples, CoreError, CoreResult, EngineConfig, EngineStats, Frame, RunState, TriggerMode,
+    ChannelSamples, CoreError, CoreResult, DeviceState, EngineConfig, EngineStats, Frame, RunState,
+    TriggerMode,
 };
 
 /// In modalità Auto, senza trigger per questo tempo il motore pubblica un frame non sincronizzato.
@@ -31,6 +32,8 @@ const FEED_CHUNK_MIN: usize = 4096;
 const SUBSCRIBER_QUEUE: usize = 2;
 /// Ogni quanto il motore controlla se restare sveglio, e con che ritardo si riattiva.
 const IDLE_POLL: Duration = Duration::from_millis(250);
+/// Ogni quanto il motore cerca il dispositivo mancante.
+const DEVICE_POLL: Duration = Duration::from_millis(500);
 const RECORD_LENGTH_MIN: usize = 16;
 const RECORD_LENGTH_MAX: usize = 16_777_216;
 
@@ -44,14 +47,21 @@ impl Engine {
     ) -> CoreResult<EngineHandle> {
         validate(&config)?;
         source.configure(&config.acquisition)?;
+        let device = device_of(source.as_ref());
+        let state = if device == DeviceState::Missing {
+            RunState::Stopped
+        } else {
+            state_for(config.mode, false, false)
+        };
         let shared = Arc::new(Mutex::new(Shared {
             config,
-            state: state_for(config.mode, false, false),
+            state,
             latest: None,
             subscribers: Vec::new(),
             stats: EngineStats::default(),
             closed: false,
             activity: Activity::default(),
+            device,
         }));
         let (commands, inbox) = mpsc::channel();
         let worker = Worker::new(source, config, inbox, Arc::clone(&shared));
@@ -80,6 +90,7 @@ impl Engine {
             stats: EngineStats::default(),
             closed: false,
             activity: Activity::default(),
+            device: DeviceState::Connected,
         }));
         let (commands, inbox) = mpsc::channel();
         let handle = EngineHandle {
@@ -132,11 +143,18 @@ impl EngineDriver {
             });
     }
 
-    /// Aggiorna configurazione, stato e contatori letti dagli handle.
-    pub fn update(&self, config: EngineConfig, state: RunState, stats: EngineStats) {
+    /// Aggiorna configurazione, stato, stato del dispositivo e contatori letti dagli handle.
+    pub fn update(
+        &self,
+        config: EngineConfig,
+        state: RunState,
+        device: DeviceState,
+        stats: EngineStats,
+    ) {
         let mut shared = lock(&self.shared);
         shared.config = config;
         shared.state = state;
+        shared.device = device;
         shared.stats = stats;
     }
 
@@ -159,6 +177,8 @@ struct Shared {
     /// Vero quando il thread è terminato: i nuovi iscritti ricevono un canale chiuso.
     closed: bool,
     activity: Activity,
+    /// `Missing` finché la sorgente non ha il dispositivo.
+    device: DeviceState,
 }
 
 /// Chi usa il motore, per lo stato inattivo di `EngineHandle::set_idle_after`.
@@ -256,6 +276,16 @@ impl EngineHandle {
 
     pub fn state(&self) -> RunState {
         lock(&self.shared).state
+    }
+
+    /// `Missing` mentre l'Hantek non è collegato: il motore lo cerca da solo.
+    pub fn device_state(&self) -> DeviceState {
+        lock(&self.shared).device
+    }
+
+    /// Vero quando il thread del motore è terminato.
+    pub fn is_closed(&self) -> bool {
+        lock(&self.shared).closed
     }
 
     /// Dopo `after` senza attività il motore ferma lo stream e scarta l'ultimo frame; riparte
@@ -376,6 +406,9 @@ impl Worker {
             if !self.drain_commands() {
                 break;
             }
+            if !self.source.connected() && !self.wait_for_device() {
+                break;
+            }
             match self.source.read(&mut self.block) {
                 Ok(()) => {
                     if !self.process_block() {
@@ -384,6 +417,8 @@ impl Worker {
                 }
                 // Nessun dato ancora: si riprova.
                 Err(CoreError::Device(h6022_usb::Error::Timeout)) => {}
+                // Dispositivo scollegato: si torna ad aspettarlo.
+                Err(_) if self.source.can_reconnect() => {}
                 Err(_) => break,
             }
             self.timed_publish(Instant::now());
@@ -433,6 +468,53 @@ impl Worker {
         true
     }
 
+    /// Il dispositivo manca: segnala `Missing`, ferma i frame e cerca l'Hantek ogni
+    /// `DEVICE_POLL`. I comandi restano attivi, `set_config` ricorda la configurazione.
+    /// `false` se il thread deve terminare.
+    fn wait_for_device(&mut self) -> bool {
+        let _ = self.source.stop();
+        self.ring[0].clear();
+        self.ring[1].clear();
+        self.pending.clear();
+        {
+            let mut shared = lock(&self.shared);
+            shared.device = DeviceState::Missing;
+            shared.state = RunState::Stopped;
+            shared.latest = None;
+            shared.stats.sample_rate_measured = 0.0;
+        }
+        loop {
+            match self.inbox.recv_timeout(DEVICE_POLL) {
+                Ok(DriverCommand::Shutdown) | Err(RecvTimeoutError::Disconnected) => return false,
+                Ok(command) => {
+                    if !self.handle(command) {
+                        return false;
+                    }
+                }
+                Err(RecvTimeoutError::Timeout) => {}
+            }
+            if matches!(self.source.reconnect(), Ok(true)) {
+                break;
+            }
+        }
+        // Un altro dispositivo ha un'altra calibrazione: le scale valgono per quello vecchio.
+        self.scales = scales_of(self.source.as_ref(), &self.config);
+        self.restart_indices();
+        let now = Instant::now();
+        self.last_frame = None;
+        self.quiet_since = now;
+        self.window_start = now;
+        self.window_samples = 0;
+        self.next_idle_check = now + IDLE_POLL;
+        {
+            let mut shared = lock(&self.shared);
+            shared.device = DeviceState::Connected;
+            shared.activity.last = now;
+        }
+        self.refresh_state();
+        true
+    }
+
     /// Vero quando nessuno usa il motore da `idle_after`. Controlla al massimo ogni `IDLE_POLL`.
     fn idle_due(&mut self) -> bool {
         let now = Instant::now();
@@ -472,7 +554,8 @@ impl Worker {
 
     /// Riavvia lo stream con la configurazione corrente. `false` se il dispositivo non risponde.
     fn wake(&mut self) -> bool {
-        if self.source.configure(&self.config.acquisition).is_err() {
+        if self.source.configure(&self.config.acquisition).is_err() && !self.source.can_reconnect()
+        {
             return false;
         }
         self.restart_indices();
@@ -505,6 +588,7 @@ impl Worker {
             self.source.configure(&config.acquisition)?;
             self.config = config;
             self.restart_indices();
+            lock(&self.shared).device = device_of(self.source.as_ref());
         } else if config.trigger != self.config.trigger || config.probe != self.config.probe {
             // Con un'altra sonda i trigger trovati e lo stato del trigger valgono per la scala
             // vecchia: il livello in volt corrisponde ad altri codici.
@@ -714,7 +798,13 @@ impl Worker {
     }
 
     fn refresh_state(&self) {
-        lock(&self.shared).state = state_for(self.config.mode, self.paused, self.single_done);
+        let mut shared = lock(&self.shared);
+        // Senza dispositivo non si acquisisce: Run, Pause e set_config non cambiano lo stato.
+        shared.state = if shared.device == DeviceState::Missing {
+            RunState::Stopped
+        } else {
+            state_for(self.config.mode, self.paused, self.single_done)
+        };
     }
 
     fn is_dual(&self) -> bool {
@@ -737,6 +827,14 @@ impl Worker {
 
     fn hz(&self) -> f64 {
         hz_of(&self.config)
+    }
+}
+
+fn device_of(source: &dyn SampleSource) -> DeviceState {
+    if source.connected() {
+        DeviceState::Connected
+    } else {
+        DeviceState::Missing
     }
 }
 
@@ -822,6 +920,7 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::sync::mpsc::RecvTimeoutError;
 
     use h6022_dsp::Waveform;
@@ -874,6 +973,145 @@ mod tests {
         }
     }
 
+    /// Hantek simulato che si può scollegare e ricollegare, con una calibrazione diversa
+    /// a ogni collegamento.
+    struct Hotplug {
+        plugged: Arc<AtomicBool>,
+        connections: Arc<AtomicUsize>,
+        zero: f32,
+        open: bool,
+    }
+
+    impl Hotplug {
+        fn new(plugged: bool) -> (Hotplug, Arc<AtomicBool>, Arc<AtomicUsize>) {
+            let flag = Arc::new(AtomicBool::new(plugged));
+            let connections = Arc::new(AtomicUsize::new(0));
+            let source = Hotplug {
+                plugged: Arc::clone(&flag),
+                connections: Arc::clone(&connections),
+                zero: 128.0,
+                open: plugged,
+            };
+            (source, flag, connections)
+        }
+
+        fn sync(&mut self) {
+            let present = self.plugged.load(Ordering::SeqCst);
+            if present && !self.open {
+                self.open = true;
+                self.zero += 10.0;
+                self.connections.fetch_add(1, Ordering::SeqCst);
+            }
+            if !present {
+                self.open = false;
+            }
+        }
+    }
+
+    impl SampleSource for Hotplug {
+        fn configure(&mut self, _: &AcquisitionConfig) -> CoreResult<()> {
+            self.sync();
+            Ok(())
+        }
+
+        fn read(&mut self, out: &mut Block) -> CoreResult<()> {
+            self.sync();
+            if !self.open {
+                return Err(CoreError::Device(h6022_usb::Error::NotFound));
+            }
+            thread::sleep(Duration::from_millis(2));
+            out.first_sample = 0;
+            out.ch1 = (0..64).map(|i| if i % 8 < 4 { 100 } else { 200 }).collect();
+            out.ch2 = out.ch1.clone();
+            out.breaks.clear();
+            Ok(())
+        }
+
+        fn calibration(&self) -> h6022_usb::Calibration {
+            h6022_usb::Calibration::default()
+        }
+
+        fn stop(&mut self) -> CoreResult<()> {
+            Ok(())
+        }
+
+        fn connected(&self) -> bool {
+            self.open
+        }
+
+        fn can_reconnect(&self) -> bool {
+            true
+        }
+
+        fn reconnect(&mut self) -> CoreResult<bool> {
+            self.sync();
+            Ok(self.open)
+        }
+    }
+
+    fn wait_until(what: &str, mut ok: impl FnMut() -> bool) {
+        let deadline = Instant::now() + WAIT;
+        while !ok() {
+            assert!(Instant::now() < deadline, "{what}");
+            thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    #[test]
+    fn engine_starts_without_the_device_and_finds_it_later() {
+        let (source, plugged, connections) = Hotplug::new(false);
+        let handle = Engine::start(Box::new(source), config(TriggerMode::Auto)).unwrap();
+        assert_eq!(handle.device_state(), DeviceState::Missing);
+
+        // Senza dispositivo la configurazione si accetta e si ricorda.
+        let mut wanted = config(TriggerMode::Auto);
+        wanted.record_length = 32;
+        handle.set_config(wanted).unwrap();
+        assert_eq!(handle.config().record_length, 32);
+        handle.run();
+        thread::sleep(Duration::from_millis(100));
+        assert_eq!(handle.state(), RunState::Stopped);
+
+        plugged.store(true, Ordering::SeqCst);
+        wait_until("il dispositivo non compare", || {
+            handle.device_state() == DeviceState::Connected
+        });
+        assert_eq!(connections.load(Ordering::SeqCst), 1);
+        wait_until("nessun frame dopo il collegamento", || {
+            handle.latest_frame().is_some()
+        });
+        assert_eq!(handle.config().record_length, 32);
+        handle.shutdown().unwrap();
+    }
+
+    #[test]
+    fn engine_survives_unplugging_and_replugging() {
+        let (source, plugged, connections) = Hotplug::new(true);
+        let handle = Engine::start(Box::new(source), config(TriggerMode::Auto)).unwrap();
+        wait_until("nessun frame", || handle.latest_frame().is_some());
+        for round in 1..=3 {
+            plugged.store(false, Ordering::SeqCst);
+            wait_until("il motore non nota lo scollegamento", || {
+                handle.device_state() == DeviceState::Missing
+            });
+            assert!(!handle.is_closed(), "round {round}: il motore è terminato");
+            assert!(
+                handle.latest_frame().is_none(),
+                "round {round}: frame vecchio"
+            );
+            assert_eq!(handle.state(), RunState::Stopped);
+            plugged.store(true, Ordering::SeqCst);
+            wait_until("il dispositivo non torna", || {
+                handle.device_state() == DeviceState::Connected
+            });
+            wait_until("nessun frame dopo il ricollegamento", || {
+                handle.latest_frame().is_some()
+            });
+            assert_eq!(connections.load(Ordering::SeqCst), round);
+        }
+        handle.shutdown().unwrap();
+    }
+
     #[test]
     fn set_config_reaches_driver_and_reply_returns_to_caller() {
         let (handle, driver) = Engine::driven(config(TriggerMode::Normal));
@@ -922,7 +1160,7 @@ mod tests {
             samples: 48,
             ..EngineStats::default()
         };
-        driver.update(new, RunState::Running, stats);
+        driver.update(new, RunState::Running, DeviceState::Connected, stats);
 
         assert_eq!(handle.config(), new);
         assert_eq!(handle.state(), RunState::Running);

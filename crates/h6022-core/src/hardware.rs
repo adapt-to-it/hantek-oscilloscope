@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender};
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use h6022_usb::nusb_transport::{NusbBulk, NusbTransport};
 use h6022_usb::{AcquisitionConfig, Block, Calibration, Channel, Hantek6022, Stream, StreamConfig};
@@ -137,6 +137,157 @@ impl SampleSource for HardwareSource {
         self.reader = None;
         self.device.stop()?;
         Ok(())
+    }
+}
+
+/// Pausa dopo un'apertura fallita per un motivo diverso dal dispositivo assente: l'apertura può
+/// ricaricare il firmware, quindi non si ripete a ogni controllo.
+const RETRY_AFTER_ERROR: Duration = Duration::from_secs(5);
+
+/// Sorgente che apre l'Hantek quando c'è e lo lascia andare quando sparisce.
+pub struct ReconnectingSource {
+    inner: Option<HardwareSource>,
+    config: Option<AcquisitionConfig>,
+    retry_at: Instant,
+    /// Quando il dispositivo è stato aperto: un collegamento breve conta come un guasto.
+    opened_at: Option<Instant>,
+    /// Ultimo errore scritto su stderr, per non ripeterlo a ogni tentativo.
+    last_error: Option<String>,
+}
+
+/// Un dispositivo che si apre e cade prima di questo tempo non si riapre subito.
+const MIN_STABLE: Duration = Duration::from_secs(2);
+
+impl ReconnectingSource {
+    pub fn new() -> ReconnectingSource {
+        let mut source = ReconnectingSource {
+            inner: None,
+            config: None,
+            retry_at: Instant::now(),
+            opened_at: None,
+            last_error: None,
+        };
+        source.try_open();
+        source
+    }
+
+    /// Scrive l'errore su stderr una volta sola finché non cambia: da `serve` senza terminale
+    /// finisce nel journal e distingue un permesso mancante da un dispositivo scollegato.
+    fn note(&mut self, what: &str, error: &CoreError) {
+        let text = format!("{what}: {error}");
+        if self.last_error.as_deref() != Some(text.as_str()) {
+            eprintln!("Warning: {text}");
+            self.last_error = Some(text);
+        }
+    }
+
+    /// Apre il dispositivo e applica l'ultima configurazione. Vero se ora è aperto.
+    fn try_open(&mut self) -> bool {
+        if self.inner.is_some() {
+            return true;
+        }
+        let now = Instant::now();
+        if now < self.retry_at {
+            return false;
+        }
+        match HardwareSource::open() {
+            Ok(mut source) => {
+                if let Some(config) = self.config
+                    && let Err(e) = source.configure(&config)
+                {
+                    self.note("cannot configure the Hantek 6022", &e);
+                    self.retry_at = now + RETRY_AFTER_ERROR;
+                    return false;
+                }
+                self.inner = Some(source);
+                self.opened_at = Some(now);
+                self.last_error = None;
+                true
+            }
+            Err(CoreError::Device(h6022_usb::Error::NotFound)) => false,
+            Err(e) => {
+                self.note("cannot open the Hantek 6022", &e);
+                self.retry_at = now + RETRY_AFTER_ERROR;
+                false
+            }
+        }
+    }
+
+    fn lose(&mut self) {
+        let now = Instant::now();
+        let short = self
+            .opened_at
+            .take()
+            .is_some_and(|t| now.duration_since(t) < MIN_STABLE);
+        self.inner = None;
+        // Un dispositivo che cade subito dopo l'apertura non si riapre a ogni controllo: ogni
+        // apertura può ricaricare il firmware.
+        self.retry_at = if short { now + RETRY_AFTER_ERROR } else { now };
+    }
+}
+
+impl Default for ReconnectingSource {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl SampleSource for ReconnectingSource {
+    fn configure(&mut self, config: &AcquisitionConfig) -> CoreResult<()> {
+        self.config = Some(*config);
+        match self.inner.as_mut() {
+            Some(source) => {
+                if let Err(e) = source.configure(config) {
+                    self.note("cannot configure the Hantek 6022", &e);
+                    self.lose();
+                }
+            }
+            None => {
+                self.try_open();
+            }
+        }
+        Ok(())
+    }
+
+    fn read(&mut self, out: &mut Block) -> CoreResult<()> {
+        let Some(source) = self.inner.as_mut() else {
+            return Err(h6022_usb::Error::NotFound.into());
+        };
+        let result = source.read(out);
+        if let Err(e) = &result
+            && !matches!(e, CoreError::Device(h6022_usb::Error::Timeout))
+        {
+            let e = CoreError::Device(h6022_usb::Error::Usb(e.to_string()));
+            self.note("lost the Hantek 6022", &e);
+            self.lose();
+        }
+        result
+    }
+
+    fn calibration(&self) -> Calibration {
+        self.inner
+            .as_ref()
+            .map(HardwareSource::calibration)
+            .unwrap_or_default()
+    }
+
+    fn stop(&mut self) -> CoreResult<()> {
+        match self.inner.as_mut() {
+            Some(source) => source.stop(),
+            None => Ok(()),
+        }
+    }
+
+    fn connected(&self) -> bool {
+        self.inner.is_some()
+    }
+
+    fn can_reconnect(&self) -> bool {
+        true
+    }
+
+    fn reconnect(&mut self) -> CoreResult<bool> {
+        Ok(self.try_open())
     }
 }
 

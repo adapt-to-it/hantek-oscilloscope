@@ -4,13 +4,13 @@
 //! messaggio, `[meta_len u32 LE][FrameMeta JSON][frame come /ws ?format=u8]` (vedi `link`).
 //! Alla connessione il server manda `Hello`, poi `Status` a ogni cambiamento.
 
-use h6022_core::{EngineConfig, EngineStats, RunState};
+use h6022_core::{DeviceState, EngineConfig, EngineStats, RunState};
 use serde::{Deserialize, Serialize};
 
 use crate::api::{RecordParams, RecordSummaryView, RecordingView};
 
 /// Versione del protocollo: cambia solo con modifiche incompatibili.
-pub const LINK_PROTOCOL: u32 = 1;
+pub const LINK_PROTOCOL: u32 = 2;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -75,6 +75,8 @@ pub struct LinkStatus {
     /// Assente nei server precedenti alla 0.2.14.
     #[serde(default)]
     pub idle: bool,
+    /// `missing` finché l'Hantek del server non è collegato.
+    pub device: DeviceState,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

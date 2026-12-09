@@ -16,4 +16,20 @@ pub trait SampleSource: Send {
 
     /// Ferma l'acquisizione.
     fn stop(&mut self) -> CoreResult<()>;
+
+    /// Falso mentre il dispositivo non c'è. Di default la sorgente non lo perde mai.
+    fn connected(&self) -> bool {
+        true
+    }
+
+    /// Vero se il motore, dopo un errore di lettura, deve aspettare il ritorno del dispositivo
+    /// invece di terminare.
+    fn can_reconnect(&self) -> bool {
+        false
+    }
+
+    /// Prova a riaprire il dispositivo con l'ultima configurazione. `Ok(true)` se ora c'è.
+    fn reconnect(&mut self) -> CoreResult<bool> {
+        Ok(self.connected())
+    }
 }

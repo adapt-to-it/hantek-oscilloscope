@@ -10,7 +10,9 @@ riporta in volt, quindi il risultato è lo stesso.
 
 from __future__ import annotations
 
+import json
 import struct
+import warnings
 from dataclasses import dataclass
 from typing import Iterator
 from urllib.parse import urlsplit, urlunsplit, urlencode
@@ -116,6 +118,9 @@ def frames(
         while count is None or received < count:
             message = ws.recv()
             if isinstance(message, str):
-                raise ValueError("messaggio testuale inatteso dal server")
+                # Stato del dispositivo: senza Hantek il server non manda frame e riprende da solo.
+                if json.loads(message).get("device") == "missing":
+                    warnings.warn("nessun Hantek collegato al server, aspetto", stacklevel=2)
+                continue
             yield decode_frame(message)
             received += 1

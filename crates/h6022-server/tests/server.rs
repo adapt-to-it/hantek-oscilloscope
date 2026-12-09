@@ -93,6 +93,129 @@ fn host_non_di_loopback_rifiutato_su_tutte_le_rotte() {
     engine.shutdown().unwrap();
 }
 
+/// Hantek che non c'è: il motore parte lo stesso, il server risponde e lo dice.
+struct Absent;
+
+impl h6022_core::SampleSource for Absent {
+    fn configure(&mut self, _: &AcquisitionConfig) -> h6022_core::CoreResult<()> {
+        Ok(())
+    }
+
+    fn read(&mut self, _: &mut h6022_core::Block) -> h6022_core::CoreResult<()> {
+        std::thread::sleep(Duration::from_millis(20));
+        Err(h6022_usb::Error::NotFound.into())
+    }
+
+    fn calibration(&self) -> h6022_usb::Calibration {
+        h6022_usb::Calibration::default()
+    }
+
+    fn stop(&mut self) -> h6022_core::CoreResult<()> {
+        Ok(())
+    }
+
+    fn connected(&self) -> bool {
+        false
+    }
+
+    fn can_reconnect(&self) -> bool {
+        true
+    }
+
+    fn reconnect(&mut self) -> h6022_core::CoreResult<bool> {
+        Ok(false)
+    }
+}
+
+#[test]
+fn server_without_device_reports_it_on_health_and_in_device_status() {
+    let engine = Engine::start(Box::new(Absent), config()).unwrap();
+    let addr = SocketAddr::from(([127, 0, 0, 1], 0));
+    let server = spawn(
+        engine.clone(),
+        "hardware",
+        ServerConfig { addr, remote: None },
+    )
+    .unwrap();
+    let bound = server.addr();
+
+    let health = get_health(bound);
+    assert!(health.starts_with("HTTP/1.1 200"), "risposta: {health}");
+    assert!(
+        health.contains(r#""device":"missing""#),
+        "risposta: {health}"
+    );
+
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    runtime.block_on(async {
+        let transport = StreamableHttpClientTransport::from_uri(format!("http://{bound}/mcp"));
+        let client = ().serve(transport).await.expect("handshake MCP");
+        let status = client
+            .call_tool(rmcp::model::CallToolRequestParams::new("device_status"))
+            .await
+            .expect("device_status");
+        let json = serde_json::to_string(&status).unwrap();
+        assert!(json.contains(r#"device\":\"missing"#), "risposta: {json}");
+        assert!(
+            json.contains("no Hantek 6022 is connected"),
+            "risposta: {json}"
+        );
+
+        let snapshot = client
+            .call_tool(rmcp::model::CallToolRequestParams::new("snapshot"))
+            .await;
+        let failed = snapshot.is_err() || snapshot.as_ref().is_ok_and(|r| r.is_error == Some(true));
+        assert!(
+            failed,
+            "snapshot senza dispositivo deve fallire: {snapshot:?}"
+        );
+        let _ = client.cancel().await;
+    });
+    server.shutdown();
+    engine.shutdown().unwrap();
+}
+
+#[test]
+fn ws_tells_the_client_when_the_device_is_missing() {
+    let engine = Engine::start(Box::new(Absent), config()).unwrap();
+    let addr = SocketAddr::from(([127, 0, 0, 1], 0));
+    let server = spawn(
+        engine.clone(),
+        "hardware",
+        ServerConfig { addr, remote: None },
+    )
+    .unwrap();
+    let bound = server.addr();
+
+    let mut stream = TcpStream::connect(bound).expect("connessione a /ws");
+    stream
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+    write!(
+        stream,
+        "GET /ws HTTP/1.1\r\nHost: {bound}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\
+         Sec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n"
+    )
+    .unwrap();
+    let mut received = Vec::new();
+    let mut buf = [0u8; 512];
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while std::time::Instant::now() < deadline {
+        match stream.read(&mut buf) {
+            Ok(0) | Err(_) => break,
+            Ok(n) => received.extend_from_slice(&buf[..n]),
+        }
+        if String::from_utf8_lossy(&received).contains(r#"{"device":"missing"}"#) {
+            break;
+        }
+    }
+    let text = String::from_utf8_lossy(&received);
+    assert!(text.starts_with("HTTP/1.1 101"), "risposta: {text}");
+    assert!(text.contains(r#"{"device":"missing"}"#), "risposta: {text}");
+    server.shutdown();
+    engine.shutdown().unwrap();
+}
+
 #[test]
 fn health_mcp_e_shutdown() {
     let engine = Engine::start(Box::new(SimulatedSource::bench_default()), config()).unwrap();

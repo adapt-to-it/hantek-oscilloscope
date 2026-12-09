@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
 use clap::{Args, CommandFactory, FromArgMatches, Parser, Subcommand};
-use h6022_core::hardware::HardwareSource;
+use h6022_core::hardware::{HardwareSource, ReconnectingSource};
 use h6022_core::sim::SimulatedSource;
 use h6022_core::{
     Engine, EngineConfig, EngineHandle, Frame, SampleSource, Slope, TriggerConfig, TriggerKind,
@@ -566,10 +566,8 @@ fn serve(
     let (source, name): (Box<dyn SampleSource>, &'static str) = if sim {
         (Box::new(SimulatedSource::bench_default()), "simulator")
     } else {
-        (
-            Box::new(HardwareSource::open().context("apertura dell'Hantek 6022")?),
-            "hardware",
-        )
+        // Il server parte anche senza Hantek: lo cerca da solo e lo segnala ai client.
+        (Box::new(ReconnectingSource::new()), "hardware")
     };
     let config = EngineConfig {
         acquisition: AcquisitionConfig {

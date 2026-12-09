@@ -384,6 +384,7 @@ async fn link_status(state: &AppState) -> LinkStatus {
         recording,
         quota: quota(state).await,
         idle: state.engine.is_idle(),
+        device: state.engine.device_state(),
     }
 }
 

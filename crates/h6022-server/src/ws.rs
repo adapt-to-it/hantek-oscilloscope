@@ -17,6 +17,9 @@
 //! `volt = (codice - zero) * volts_per_code`, sonda compresa. Senza perdita e 4 volte più piccolo.
 //!
 //! Query `?max_fps=N` (1..=120, predefinito 30): i frame in eccesso vengono saltati.
+//! Il server manda anche messaggi di testo `{"device":"connected"}` o `{"device":"missing"}`:
+//! uno appena aperta la connessione e uno a ogni cambio, per esempio quando l'Hantek viene
+//! scollegato. Senza dispositivo non arrivano frame.
 //! I messaggi del client vengono ignorati; un Close chiude la connessione.
 
 use std::sync::Arc;
@@ -29,7 +32,7 @@ use axum::extract::ws::{Message, WebSocket};
 use axum::extract::{Query, State, WebSocketUpgrade};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use h6022_core::{ChannelSamples, Frame};
+use h6022_core::{ChannelSamples, DeviceState, Frame};
 use serde::Deserialize;
 use tokio::sync::mpsc::{self, error::TrySendError};
 use tokio_util::sync::CancellationToken;
@@ -160,9 +163,20 @@ async fn session(
     let min_gap = Duration::from_secs_f64(1.0 / f64::from(max_fps));
     thread::spawn(move || pump(frames, tx, min_gap, encode));
 
+    let mut device = None;
+    let mut device_check = tokio::time::interval(POLL);
     loop {
         tokio::select! {
             _ = stop.cancelled() => break,
+            _ = device_check.tick() => {
+                let now = state.engine.device_state();
+                if device != Some(now) {
+                    device = Some(now);
+                    if socket.send(Message::Text(device_message(now).into())).await.is_err() {
+                        break;
+                    }
+                }
+            }
             bytes = rx.recv() => {
                 let Some(bytes) = bytes else { break };
                 if socket.send(Message::Binary(bytes.into())).await.is_err() {
@@ -176,6 +190,11 @@ async fn session(
         }
     }
     let _ = socket.send(Message::Close(None)).await;
+}
+
+/// Messaggio di testo con lo stato del dispositivo.
+pub fn device_message(device: DeviceState) -> String {
+    format!(r#"{{"device":"{}"}}"#, device.as_str())
 }
 
 /// Limita i frame a uno ogni `min_gap`, li codifica e li passa alla coda async senza
@@ -267,6 +286,18 @@ mod tests {
         }
         // 10 s di frame: 300 attesi.
         assert!((295..=301).contains(&sent), "{sent} frame");
+    }
+
+    #[test]
+    fn device_message_is_json_with_the_state() {
+        assert_eq!(
+            device_message(DeviceState::Missing),
+            r#"{"device":"missing"}"#
+        );
+        assert_eq!(
+            device_message(DeviceState::Connected),
+            r#"{"device":"connected"}"#
+        );
     }
 
     #[test]

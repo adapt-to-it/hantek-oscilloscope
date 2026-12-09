@@ -49,6 +49,8 @@ export interface RemoteStatus {
   quotaTotal: number | null
   /** Il server era inattivo senza client (`serve --idle-after`) e sta riavviando lo stream USB. */
   waking: boolean
+  /** L'Hantek del server non è collegato: il server lo cerca da solo. */
+  deviceMissing: boolean
 }
 
 /** Registrazione salvata sul dispositivo remoto. */
